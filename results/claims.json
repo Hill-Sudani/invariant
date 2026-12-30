@@ -20,5 +20,37 @@
    0,
    2016
   ]
+ },
+ "preview": {
+  "logits_same_bits": 0,
+  "logits": 4096,
+  "texts_changed": 7,
+  "texts": 64
+ },
+ "block_sweep": {
+  "1": {
+   "median_ms": 57.1,
+   "waste_pct": 0.0
+  },
+  "8": {
+   "median_ms": 57.3,
+   "waste_pct": 1.7
+  },
+  "16": {
+   "median_ms": 56.9,
+   "waste_pct": 4.6
+  },
+  "32": {
+   "median_ms": 56.9,
+   "waste_pct": 8.3
+  },
+  "64": {
+   "median_ms": 56.3,
+   "waste_pct": 18.2
+  },
+  "128": {
+   "median_ms": 56.1,
+   "waste_pct": 21.3
+  }
  }
 }

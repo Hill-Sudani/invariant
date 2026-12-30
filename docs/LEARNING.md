@@ -223,11 +223,79 @@ A careful cheat could edit a trace *and* update its fingerprint. The fingerprint
 
 ---
 
+## Step 6: Our own model code and the paged KV cache
+
+### What was done and why
+Until now we borrowed Hugging Face's code. To control how every sum is done, we need our own. So I wrote the Qwen2.5 forward pass and the memory system it runs on.
+
+### The core idea: the KV cache
+To write the next word, the model looks back at every earlier word. Recomputing them each time would be wasteful, so it keeps notes on each one: a **K**ey and a **V**alue. For this model that is 12,288 bytes per token.
+
+The trouble is that you don't know how long an answer will be. Reserve the maximum for everyone and most of it sits empty. The fix is what an operating system does with memory: hand out small fixed-size **blocks** when needed.
+
+```
+Request A sees:   positions 0-15   16-31    32-47        (looks continuous)
+                       |             |         |
+A's block table:     [ 7,           2,        9 ]
+                       |             |         |
+GPU memory:   [0][1][2:A][3:B][4][5:B][6][7:A][8][9:A]   (scattered anywhere)
+```
+
+To find position 20 with blocks of 16: `20 // 16 = 1`, so table entry 1, which is block 2. `20 % 16 = 4`, so slot 4 in it.
+
+**Analogy:** a hotel for a tour group. You don't need rooms side by side. You need a list saying which rooms are yours.
+
+### Prefill and decode
+- **Prefill:** read the whole prompt at once. Many tokens, one step.
+- **Decode:** write the answer one token per step.
+
+All requests' tokens are packed into one flat list, so both kinds can share a step. Only attention needs to know whose token is whose, and a **mask** hides everything a token must not see.
+
+### Results
+
+| Test | Biggest logit difference from fp32 Hugging Face | Limit, set beforehand |
+|---|---|---|
+| Our code in fp32 | 0.00018 | 0.01 |
+| fp16, one at a time | 0.23 | 0.5 |
+| fp16, 64 at once | 0.30 | 0.5 |
+
+fp32 is the sharp test. Rounding noise is tiny there, so a real bug would stand out.
+
+**A first look at the problem.** The same 64 prompts, alone and then in one batch: **0 of 4096 logit vectors had the same bits, and 7 of 64 answers changed.** Both versions are "correct" within tolerance. That is why correct and invariant need separate tests. This is a preview; night 8 measures it properly.
+
+**A result that wasn't exciting.** I expected block size to affect speed. It didn't: 56-57 ms per step for every size. Our standard attention first copies each request's blocks into one tidy tensor, so the layout stops mattering. Only waste changed (4.6% at 16, 18.2% at 64). We keep 16 for now and test again when the new attention kernel reads blocks directly.
+
+### What went wrong
+My checking script kept every logit in memory, reached 7.5 GB, and Linux killed it. That left WSL's virtual machine crashing until it was fully restarted. The fix was to compare one step at a time and keep only the summary. `verify.py` refused the half-finished results, which is its job.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Blocks handed out on demand | under one block wasted per request | reserving the maximum length |
+| Reserving is all-or-nothing | a failed request can't leave a half-changed table | taking blocks until they run out |
+| Write new K and V first, then read everything from the cache | old and new tokens are treated the same way, which invariance needs later | handling cached and new tokens separately |
+| Shuffle the free blocks in tests | neighbours in a request are not neighbours in memory, so table bugs can't hide | testing on a fresh, tidy cache |
+
+### Read, in this order
+1. `invariant/kv.py`: all of it. It's short and has no GPU code. `slots()` is the block-table formula.
+2. `invariant/model.py`: `build_batch()`, then `step()`, then `attention()`.
+3. `tests/test_engine_gpu.py`: `planted()` has four deliberate bugs, all caught.
+
+### Interview questions
+1. **Why page the KV cache?** Answer lengths are unknown. Blocks on demand waste less than one block per request, and any free block will do.
+2. **How do you find token p?** `table[p // block] * block + p % block`.
+3. **How did you pick the block size?** I swept 1 to 128. Speed didn't change in this design, so waste decides for now. I re-test when the kernel changes.
+4. **How do you know your model code is right?** In fp32 it is within 0.00018 of Hugging Face on 64 prompts, and four planted bugs each fail that kind of test.
+5. **Why does fp16 disagree with fp32 on some answers?** Rounding flips near-ties. Every flip was where the top two scores were within 0.03.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
 2. The difference between deterministic and batch-invariant.
 3. The one loop that makes our kernel safe.
 4. Why we need an answer key as well as the bit-for-bit test.
+5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 6, our own model code and the paged KV cache.**
+**Next: step 7, the scheduler that lets requests join and leave the batch at every step.**

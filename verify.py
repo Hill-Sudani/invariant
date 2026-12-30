@@ -5,7 +5,7 @@
 
 Checks whose data does not exist yet print PENDING and are never counted as passes.
 """
-import json, sys
+import json, statistics, sys
 from pathlib import Path
 from invariant import trace
 
@@ -84,6 +84,25 @@ def engine_correctness():
                  f"{name} prompt {r['id']}: token changed at margin {r['ref_margin_there']}, not a near-tie")
         out.append(f"{name} {worst:.2g}")
     return "max|d|: " + ", ".join(out)
+
+
+def _night2():
+    c = [r for r in trace.load(R / "engine/correctness.jsonl")[1] if r["config"] == "fp16_batch64"]
+    b = trace.load(R / "engine/block_sweep.jsonl", timed=True)[1]; sweep = {}
+    for bs in sorted({r["block_size"] for r in b}):
+        s = [r for r in b if r["block_size"] == bs]
+        sweep[str(bs)] = {"median_ms": round(statistics.median(x for r in s for x in r["step_ms"]), 1),
+                          "waste_pct": round(100 * s[0]["wasted"] / (s[0]["wasted"] + s[0]["used"]), 1)}
+    return {"preview": {"logits_same_bits": sum(r["bits_equal_to_alone"] for r in c), "logits": sum(r["positions"] for r in c),
+                        "texts_changed": sum(not r["text_equal_to_alone"] for r in c), "texts": len(c)}, "block_sweep": sweep}
+
+
+@check
+def night2_numbers():
+    """standard-mode divergence preview and KV block sweep match the claims; the timed run did not swap"""
+    got, c = _night2(), json.loads(CLAIMS.read_text())
+    for k, v in got.items(): need(c.get(k) == v, f"{k}: claimed {c.get(k)}, recomputed {v}")
+    p = got["preview"]; return f"alone vs batch of 64: {p['logits_same_bits']}/{p['logits']} logits same bits, {p['texts_changed']}/{p['texts']} texts changed"
 
 
 @check

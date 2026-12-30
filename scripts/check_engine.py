@@ -4,7 +4,8 @@ fp32_alone    our code in fp32: rounding noise is tiny, so any real bug stands o
 fp16_alone    the precision we serve
 fp16_batch64  all 64 prompts in one batch: exercises packing, padding and masks
 """
-import json, random, torch
+import json, os, random, tempfile
+import numpy as np, torch
 from transformers import AutoModelForCausalLM
 from invariant import trace
 from invariant.model import Model
@@ -14,11 +15,15 @@ LIMITS = {"fp32_max_abs": 0.01, "fp16_max_abs": 0.5, "near_tie_margin": 0.5}
 
 @torch.inference_mode()
 def hf_reference(rows):
+    """Reference logits live in a disk-backed array (2.5 GB): Linux can drop those pages, unlike ordinary RAM."""
     m = AutoModelForCausalLM.from_pretrained(M, dtype=torch.float32, attn_implementation="sdpa").cuda().eval(); out = {}
-    for r in rows:
+    f = tempfile.NamedTemporaryFile(dir=os.path.expanduser("~"), prefix=".invariant_ref_")      # deleted when closed
+    mm = np.memmap(f, np.float32, "w+", shape=(len(rows), 64, m.config.vocab_size)); out["_file"] = f
+    for n, r in enumerate(rows):
         x = torch.tensor([r["prompt_tokens"] + r["tokens"][:-1]], device="cuda")
-        out[r["id"]] = m(input_ids=x, use_cache=False).logits[0, len(r["prompt_tokens"]) - 1:].float().cpu()
-    return out
+        mm[n] = m(input_ids=x, use_cache=False).logits[0, len(r["prompt_tokens"]) - 1:].float().cpu().numpy()
+        out[r["id"]] = torch.from_numpy(mm[n])
+    mm.flush(); return out
 
 
 def fragment(m, seed=0):

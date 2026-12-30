@@ -25,7 +25,7 @@ def main():
                 tr.write({"block_size": bs, "rep": rep, "step_ms": [round(x, 3) for x in ts], "used": used,
                           "wasted": m.mgr.wasted_slots(), "table_entries": sum(len(s.table) for s in m.mgr.seqs.values()), "gpu": (g := trace.gpu_state())})
                 if float(g.get("temperature.gpu", 0)) >= 84: print("cooling pause", flush=True); time.sleep(45)
-    tr.close(); rs = trace.load("results/engine/block_sweep.jsonl")[1]
+    tr.close(); rs = trace.load("results/engine/block_sweep.jsonl", timed=True)[1]
     for bs in SIZES:
         s = [r for r in rs if r["block_size"] == bs]; w = s[0]
         print(f"block {bs:4d}  median step {statistics.median(x for r in s for x in r['step_ms']):6.2f} ms  "

@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: night 1 done, nights 2-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-2 done, nights 3-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -75,6 +75,14 @@ All **measured** on the RTX 3050 Laptop, WSL2, torch 2.14.0, Triton 3.8.0. Kerne
 
 Kernel timings were also recorded, but in one short run with clocks not held steady. They are not used for any claim.
 
+### Night 2 measurements
+
+| Question | Result (**measured**) | Decision |
+|---|---|---|
+| Is our engine correct? | fp32: within 0.00018 of Hugging Face, all 64 texts equal. fp16: within 0.24 alone and 0.30 in a batch of 64; every token change was at a near-tie (margin under 0.03) | build on it |
+| Does batching change results in the real model? | alone vs batch of 64: 0 of 4096 logit vectors kept their bits; 7 of 64 texts changed. One fixed batch, 64 prompts, no adapters: a preview, not X% | night 8 does it properly |
+| Which KV block size? | 1 to 128 all took 56-57 ms per step, a difference within noise. Waste: 1.7% at 8, 4.6% at 16, 8.3% at 32, 18.2% at 64 | keep 16 for now |
+
 ## 5. Architecture
 
 ```
@@ -106,7 +114,7 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 | D1 | Own model code, loading HF weights | need control over every reduction and the KV layout | patching HF or vLLM: hard to explain, and it isn't your engine |
 | D2 | Instruct version of the model | vLLM lists this exact model as tested in its invariant mode, so a comparison is fair; chat works. Same shapes as base | base model |
 | D3 | fp16 | closer to fp32 than bf16 here (measured) and no overflow seen | bf16 |
-| D4 | KV blocks of 16 tokens to start, then sweep 8-64 | average waste is half a block per request; small blocks mean longer tables | one contiguous buffer per request: wastes the reserved tail |
+| D4 | KV blocks of 16 tokens, provisional | the sweep showed no speed difference, because standard mode copies each request's KV into one dense tensor before attention. On waste alone 8 is slightly better; 16 halves the table length. Re-sweep with the night 10 kernel, which reads blocks directly | one contiguous buffer per request: wastes the reserved tail |
 | D5 | Preempt by recompute | simple, and the prefix is short; swapping competes with adapters for the same PCIe link | swap KV to host |
 | D6 | Cap distinct adapters per step at the slot count (28) | a step cannot run an adapter that isn't loaded. **So a 64-request batch can mix at most 28 adapters, not 64** | unlimited mixing |
 | D7 | Fixed-size adapter slots, LRU, pinned while in use, prefetch from the queue | equal sizes mean no fragmentation; pinning stops evicting an adapter mid-step | variable allocation |
@@ -142,7 +150,7 @@ Six tampering tests pass now, including changing a trace *and* fixing its hash. 
 | Night | Work | Done when |
 |---|---|---|
 | 1 (done) | environment, references, trace format, verify skeleton, kernel go/no-go | all of section 4 |
-| 2 | own model code, paged KV | logits within tolerance of fp32; tokens match except at near-ties |
+| 2 (done) | own model code, paged KV | logits within tolerance of fp32; tokens match except at near-ties |
 | 3 | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
 | 4 | API, metrics, HF baseline | first latency vs throughput curve |
 | 5 | mixed-adapter LoRA | matches merged fp32 weights |
@@ -163,7 +171,7 @@ Six tampering tests pass now, including changing a trace *and* fixing its hash. 
 | Risk | State | Plan |
 |---|---|---|
 | Host RAM: 16 GB total, 1.7 GB was free, 256 adapters need 4.5 GB | **open** | close apps for runs, or use 128 |
-| WSL disk is on C:, which is nearly full | **open** | needs a decision; the current venv on D: works but is very slow to import |
+| WSL memory: a script that kept all logits in RAM was killed at 7.5 GB and left the VM crashing | fixed | stream comparisons, cap WSL at 8 GB with 8 GB swap, reject timed runs that swapped |
 | Kernel launch overhead dominates small batches | likely | fuse Q, K, V shrink; report cost by batch size, not one number |
 | 60 W cap and heat skew timings | managed | log temperature and clocks in every trace, alternate the run order |
 | Someone says "vLLM already does this" | certain | agree, then show section 2 |

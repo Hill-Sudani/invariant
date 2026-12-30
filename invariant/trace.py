@@ -36,11 +36,24 @@ def gpu_state() -> dict:
         return {"error": str(e)[:100]}
 
 
+def swap_pages():
+    """Pages swapped in and out since boot. Header vs footer shows whether a run swapped (timings are then void)."""
+    try:
+        v = dict(l.split() for l in open("/proc/vmstat")); return [int(v["pswpin"]), int(v["pswpout"])]
+    except OSError: return None
+
+
+def swapped(header, footer) -> bool:
+    a, b = header["env"].get("swap_pages"), footer.get("swap_pages")
+    if a is None or b is None: raise ValueError("trace has no swap counters")
+    return a != b
+
+
 def environment() -> dict:
     import torch, transformers
     return {"torch": torch.__version__, "cuda": torch.version.cuda, "transformers": transformers.__version__,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
-            "platform": platform.platform(), "gpu_state": gpu_state()}
+            "platform": platform.platform(), "gpu_state": gpu_state(), "swap_pages": swap_pages()}
 
 
 class Trace:
@@ -53,7 +66,7 @@ class Trace:
         self.f.write(json.dumps(rec, sort_keys=True) + "\n"); self.f.flush()   # a crash must not hide how far we got
 
     def close(self) -> str:
-        self.write({"footer": True, "gpu_state": gpu_state()})
+        self.write({"footer": True, "gpu_state": gpu_state(), "swap_pages": swap_pages()})
         self.f.close()
         return register(self.path)
 
@@ -66,8 +79,8 @@ def register(path) -> str:
     return m[rel]
 
 
-def load(path):
-    """-> (header, rows). Raises if the file is not exactly what was registered."""
+def load(path, timed=False):
+    """-> (header, rows). timed=True also rejects a run during which the machine swapped. Raises if the file is not exactly what was registered."""
     rel = Path(path).resolve().relative_to(ROOT).as_posix()
     want = json.loads(MANIFEST.read_text()).get(rel)
     got = sha256_file(path)
@@ -76,4 +89,6 @@ def load(path):
     lines = [json.loads(l) for l in open(path, encoding="utf8")]
     if not lines[0].get("header") or not lines[-1].get("footer"):
         raise ValueError(f"{rel}: truncated trace")
+    if timed and swapped(lines[0], lines[-1]):
+        raise ValueError(f"{rel}: machine swapped during a timed run, rerun it")
     return lines[0], lines[1:-1]
