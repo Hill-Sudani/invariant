@@ -96,13 +96,18 @@ class Model:
         ang = torch.outer(torch.arange(c.max_len, dtype=torch.float32), inv).repeat(1, 2)
         self.cos, self.sin = ang.cos().to(device), ang.sin().to(device)
 
+    # The operations that add numbers up. exact.py replaces them for invariant mode.
+    def batch(self, work): return build_batch(self.mgr, work, self.device)
+    def matmul(self, x, W, b): return F.linear(x, W, b)
+    def head(self, x): return F.linear(x, self.w["embed_tokens.weight"]).float()
+
     def norm(self, x, w):
         x = x.float()       # squares overflow fp16 above 255, so normalise in fp32
         return (x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.cfg.eps) * w.float()).to(self.dtype)
 
     def linear(self, x, layer, group, lora):
         """One matmul for all weight tables that read x -> one output per table"""
-        W, b, sizes = self.fused[layer, group]; y = F.linear(x, W, b)
+        W, b, sizes = self.fused[layer, group]; y = self.matmul(x, W, b)
         return (lora.add(y, x, layer, group) if lora else y).split(sizes, -1)
 
     def rope(self, x, pos):                       # x: [T, heads, head_dim]
@@ -120,7 +125,7 @@ class Model:
     @torch.inference_mode()
     def step(self, work: list, all_logits=False, slots=None):
         """Run one step. slots: the adapter slot of each request, None = base model. Returns fp32 logits: one row per request, or per token with all_logits."""
-        c, bt = self.cfg, build_batch(self.mgr, work, self.device)
+        c, bt = self.cfg, self.batch(work)
         lora = LoraBatch(self.slots, [len(n) for _, n in work], slots, self.device) if slots and any(s is not None for s in slots) else None
         T = len(bt.tokens); x = F.embedding(bt.tokens, self.w["embed_tokens.weight"])
         for l in range(c.layers):
@@ -133,5 +138,4 @@ class Model:
             h = self.norm(x, self.w[p + "post_attention_layernorm.weight"])
             gate, up = self.linear(h, l, "gate_up", lora)
             x = x + self.linear(F.silu(gate) * up, l, "down", lora)[0]
-        x = self.norm(x if all_logits else x[bt.last], self.w["norm.weight"])
-        return F.linear(x, self.w["embed_tokens.weight"]).float()
+        return self.head(self.norm(x if all_logits else x[bt.last], self.w["norm.weight"]))

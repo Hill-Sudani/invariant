@@ -3,7 +3,7 @@
 A trace is a JSONL file. Line 1 is a header (kind, environment, config). Its SHA-256 goes in
 results/MANIFEST.json when the run ends. verify.py refuses to read a trace whose hash is off.
 """
-import hashlib, json, os, platform, subprocess
+import hashlib, json, os, platform, subprocess, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,11 +77,17 @@ class Trace:
 
 
 def register(path) -> str:
-    m = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
-    rel = Path(path).resolve().relative_to(ROOT).as_posix()
-    m[rel] = sha256_file(path)
-    MANIFEST.write_text(json.dumps(dict(sorted(m.items())), indent=1) + "\n", newline="\n")
-    return m[rel]
+    """Record the file's hash. Two runs may finish at the same moment, so only one at a time may edit the manifest."""
+    lock = MANIFEST.with_suffix(".lock"); rel = Path(path).resolve().relative_to(ROOT).as_posix(); sha = sha256_file(path)
+    for _ in range(600):
+        try: os.close(os.open(lock, os.O_CREAT | os.O_EXCL)); break
+        except (FileExistsError, PermissionError): time.sleep(0.05)
+    else: raise TimeoutError(f"{lock} is still there: delete it if no run is active")
+    try:
+        m = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}; m[rel] = sha
+        MANIFEST.write_text(json.dumps(dict(sorted(m.items())), indent=1) + "\n", newline="\n")
+    finally: os.remove(lock)
+    return sha
 
 
 def load(path, timed=False):

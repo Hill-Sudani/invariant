@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-6 done, nights 7-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-7 done, nights 8-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -112,6 +112,25 @@ Hugging Face static batching has the better time per token at 2, 4 and 8 request
 
 Trained on Dolly's 8 task types, rank 16, 200 steps each. The other 248 adapters are synthetic (random weights, B scaled so each change is 5% of the weight matrix).
 
+### Night 7 measurements
+
+**Prediction, committed before the sweep (`dd1a374`):** at 6 requests/s about 28 requests run at once and need about 20 different adapters (Zipf 1.0), so 20 slots just suffice and 16 do not. Copying (3.3 ms each) keeps the PCIe link busy at most 2% of the time, so slots are the limit, not bandwidth.
+
+| Slots | Zipf | Predicted capacity (bold: below the 6/s offered) | Measured output (tokens/s / 72) | TTFT p50 / p99 |
+|---|---|---|---|---|
+| 28 | 1.0 | 8.9/s | 5.3/s | 105 / 331 ms |
+| 24 | 1.0 | 7.5/s | 5.4/s | 106 / 1022 ms |
+| 20 | 1.0 | 6.1/s | 5.3/s | 142 / 1532 ms |
+| 16 | 1.0 | **4.7/s** | 4.5/s | 3150 / 6848 ms |
+| 12 | 1.0 | **3.4/s** | 3.4/s | 9117 / 20164 ms |
+| 8 | 1.0 | **2.1/s** | 2.3/s | 23429 / 46699 ms |
+| 28 | 0.0 | 6.4/s | 5.1/s | 242 / 3050 ms |
+| 28 | 1.5 | 12.3/s | 5.3/s | 115 / 249 ms |
+
+The knee is where predicted. At 12 slots the capacity is 3.4/s predicted and measured. **The model misses the tail:** it uses averages, so it does not foresee p99 already rising to 1-3 s where the average still fits. The measured column shows capacity only where a queue builds; elsewhere it is just the traffic offered.
+
+**PEFT, swapping one adapter at a time** (40 requests at 1/s): 22 tokens/s against our 69, and TTFT p50 42 s against 107 ms. A swap takes only 6 ms; the cost is that requests with different adapters can't share a batch (mean batch 1.33). PEFT is overloaded even at this rate, so its TTFT grows with the length of the test. PEFT's mixed-batch option was not measured.
+
 ## 5. Architecture
 
 ```
@@ -178,7 +197,7 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 
 ## 8. verify.py
 
-Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss and paging. Pending: invariance, PEFT baseline, paging model. Pending checks print PENDING and never count as passes.
+Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss, paging, the PEFT baseline and the paging model. Pending: invariance. Pending checks print PENDING and never count as passes.
 
 Eleven tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
 
@@ -192,7 +211,7 @@ Eleven tampering tests pass now, including changing a trace *and* fixing its has
 | 4 (done) | API, metrics, HF baseline | first latency vs throughput curve |
 | 5 (done) | mixed-adapter LoRA | matches merged fp32 weights |
 | 6 (done) | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
-| 7 | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |
+| 7 (done) | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |
 | 8 | divergence study | X% with an interval |
 | 9 | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
 | 10 | invariant attention, I1-I5, cost | 0 of N, and Y% |

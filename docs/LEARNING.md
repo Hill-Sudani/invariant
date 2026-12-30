@@ -636,6 +636,81 @@ Reserving 4.5 GB of fast host memory in one piece failed, and so did pieces of 2
 
 ---
 
+## Step 11: When does paging adapters hurt?
+
+### What was done and why
+Keeping 256 adapters in RAM sounds risky: what if the GPU spends its time waiting for copies? I wrote down a prediction first, committed it, and only then measured. A prediction made afterwards proves nothing.
+
+### The core idea: two different costs
+- **Copying.** One adapter takes 3.3 ms to copy. At 6 new requests per second that is at most 20 ms of copying per second: the link is busy 2% of the time. Nobody should notice.
+- **Waiting for a slot.** Running requests pin their adapters. If the requests running now need more different adapters than there are slots, a new request must wait for one of them to **finish**. That takes seconds, not milliseconds.
+
+**Analogy:** a small library with 28 desks. Fetching a book takes a moment. Waiting for a reader to leave takes an hour.
+
+### The prediction
+**Little's law:** `requests running = arrivals per second x seconds each one stays`.
+
+```
+6 per second x about 4.6 s each   = about 28 requests running
+28 requests, skewed popularity    = about 20 different adapters
+so 20 slots just suffice, and 16 do not
+```
+
+Popularity follows a **Zipf** curve: a few adapters are very popular and most are rare. The skew number says how strongly. 0 means all are equal.
+
+### The result
+6 requests per second, 180 requests per run, skew 1.0:
+
+| Slots | Capacity predicted | Capacity measured | TTFT p50 | TTFT p99 |
+|---|---|---|---|---|
+| 28 | 8.9 per s | enough | 105 ms | 0.33 s |
+| 24 | 7.5 per s | enough | 106 ms | 1.0 s |
+| 20 | 6.1 per s | enough | 143 ms | 1.5 s |
+| **16** | **4.7 per s** | **4.5 per s** | **3150 ms** | **6.8 s** |
+| 12 | 3.4 per s | 3.4 per s | 9117 ms | 20 s |
+| 8 | 2.1 per s | 2.3 per s | 23429 ms | 47 s |
+
+("Measured" is tokens per second divided by 72, the average answer length. It only shows the capacity when the system is overloaded.)
+
+- **The knee is where the model said:** between 20 and 16 slots.
+- **It is about slots, not the PCIe link.** A faster link would hardly help. More slots, or letting requests overtake, would.
+- **Popularity matters.** With 28 slots and skew 1.5, p99 is 0.25 s. With all adapters equally popular it is 3.0 s.
+
+**Where the model falls short:** it uses averages, so it can't see bad luck. With 20 to 24 slots the average is fine, yet p99 is already 1 to 1.5 s, because now and then many rare adapters arrive together. A model of averages predicts the cliff, not the bumps before it.
+
+### Compared with PEFT
+PEFT is the usual library for LoRA. The simple way to serve many adapters with it: take a group of requests that share an adapter, run them, swap, repeat. I gave it a fair chance: adapters waited in fast RAM and were copied into a model already loaded.
+
+Same 40 requests, 1 per second:
+
+| | TTFT p50 | TTFT p99 | Tokens per second |
+|---|---|---|---|
+| ours | 107 ms | 346 ms | 69 |
+| PEFT, swapping | 42 s | 98 s | 22 |
+
+The swap itself takes only 6 ms. The problem is that requests with different adapters can't share a batch: the average batch had 1.33 requests. PEFT can't keep up even at 1 per second, so its waiting time keeps growing for as long as the test lasts. Read its TTFT as "overloaded", not as a fixed number. (PEFT can also mix adapters in one batch. I haven't measured that.)
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Commit the prediction before measuring | otherwise it could be adjusted to fit, even without meaning to | explaining the curve afterwards |
+| Change the number of slots, keep the traffic the same | only one thing changes between runs | changing the load, which also changes step time |
+| A model small enough to explain | five measured constants and one law | a full simulation that nobody can check in their head |
+
+### Read, in this order
+1. `invariant/paging_model.py`: all of it, about 40 lines.
+2. `scripts/paging_sweep.py`: `constants()`, `SETTINGS`, then the `PEFT` class.
+3. `results/pcie/prediction.json`, and `git log` to see that it came first.
+
+### Interview questions
+1. **What limits a multi-adapter server here?** The number of adapter slots, not the PCIe link. The link was busy 2% of the time at most.
+2. **How did you predict it?** Little's law gives the number of requests running. The popularity curve gives how many different adapters they need. Compare that with the slots.
+3. **What is Little's law?** Items in a system = arrival rate x time each stays. It holds whatever the distribution.
+4. **Where was the model wrong?** In the tail. It uses averages, so it misses the bursts that already hurt p99 at 20 to 24 slots.
+5. **How would you raise the limit?** Smaller slots, or let requests whose adapter is already loaded overtake, with a limit so nobody starves.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -644,4 +719,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 11, comparing with PEFT and predicting when paging hurts.**
+**Next: step 12, measuring how often answers change with the batch.**

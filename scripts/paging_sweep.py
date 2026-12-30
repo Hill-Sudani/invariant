@@ -104,11 +104,15 @@ def main(what):
     if what == "predict":
         c = constants(); p = {"constants": c, "predictions": [predict(c, RATE, k, s) for k, s in SETTINGS]}; open(PRED, "w", newline="\n").write(json.dumps(p, indent=1) + "\n"); trace.register(PRED)
         print(c); [print(x) for x in p["predictions"]]; return
-    if what == "peft":
-        store = HostStore([f"adapters/{n}" for n in NAMES], Model_cfg()); n, rate = 40, 1
-        m = Model(M, BLOCKS)
-        run(m, store, "ours_vs_peft", rate, 20, 28, 1.0, {"warmup": True}); run(m, store, "ours_vs_peft", rate, n, 28, 1.0, {"system": "ours"}); del m; torch.cuda.empty_cache()
-        x = PEFT(store); warm = poisson_requests(prompts(), 8, 3, 1); zipf_adapters(warm, NAMES, 1.0, 1); x.run(warm); reqs = poisson_requests(prompts(), rate, n, SEED); zipf_adapters(reqs, NAMES, 1.0, SEED)
+    if what in ("peft", "peft_only"):               # peft_only: rerun the PEFT side, for example after a run that swapped
+        n, rate = 40, 1
+        if what == "peft":
+            store = HostStore([f"adapters/{n}" for n in NAMES], Model_cfg()); m = Model(M, BLOCKS)
+            run(m, store, "ours_vs_peft", rate, 20, 28, 1.0, {"warmup": True})
+            run(m, store, "ours_vs_peft", rate, n, 28, 1.0, {"system": "ours"}); del m, store; torch.cuda.empty_cache()
+        warm = poisson_requests(prompts(), 8, 3, 1); zipf_adapters(warm, NAMES, 1.0, 1); reqs = poisson_requests(prompts(), rate, n, SEED); zipf_adapters(reqs, NAMES, 1.0, SEED)
+        used = sorted({r.adapter for r in warm + reqs})     # all 256 next to Hugging Face made the machine swap. PEFT never touches the others anyway
+        x = PEFT(HostStore([f"adapters/{a}" for a in used], Model_cfg())); x.run(warm)
         tr = trace.Trace("results/pcie/peft_swap.jsonl", "paging_load", {"rate": rate, "n": n, "seed": SEED, "zipf": 1.0, "adapters": len(NAMES), "system": "peft_swap"}); extra = x.run(reqs); save(tr, reqs, extra); return
     m = Model(M, BLOCKS); store = HostStore([f"adapters/{n}" for n in NAMES], m.cfg)
     run(m, store, "s28_z1.0", RATE, 30, 28, 1.0, {})                    # warm-up, overwritten by the first real run
