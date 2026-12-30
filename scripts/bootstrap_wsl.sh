@@ -3,7 +3,8 @@
 # Usage (from the repo root, inside WSL2): bash scripts/bootstrap_wsl.sh [venv-dir]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VENV="${1:-.venv}"
+VENV="${1:-$HOME/.venvs/invariant}"   # on ext4: importing packages over the /mnt/d bridge took minutes
+mkdir -p "$(dirname "$VENV")"
 mkdir -p .tmp
 export TMPDIR="$PWD/.tmp" PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 [ -x "$VENV/bin/python" ] || python3 -m venv --without-pip "$VENV"

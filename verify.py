@@ -71,6 +71,22 @@ def kernel_probe():
 
 
 @check
+def engine_correctness():
+    """our engine matches Hugging Face fp32 within limits fixed in advance; token changes only at near-ties"""
+    if "results/engine/correctness.jsonl" not in json.loads(trace.MANIFEST.read_text()): raise Pending
+    h, rows = trace.load(R / "engine/correctness.jsonl"); lim, out = h["config"]["limits"], []
+    for name, cap in (("fp32_alone", lim["fp32_max_abs"]), ("fp16_alone", lim["fp16_max_abs"]), ("fp16_batch64", lim["fp16_max_abs"])):
+        s = [r for r in rows if r["config"] == name]
+        need([r["id"] for r in s] == list(range(64)), f"{name}: expected prompts 0..63")
+        worst = max(r["max_abs"] for r in s); need(worst <= cap, f"{name}: max |d| {worst:.4f} over the limit {cap}")
+        for r in s:
+            need(r["first_divergence"] is None or r["ref_margin_there"] <= lim["near_tie_margin"],
+                 f"{name} prompt {r['id']}: token changed at margin {r['ref_margin_there']}, not a near-tie")
+        out.append(f"{name} {worst:.2g}")
+    return "max|d|: " + ", ".join(out)
+
+
+@check
 def adapters_vs_merged():
     """real adapters match a merged-weight fp32 reference (night 6)"""
     raise Pending

@@ -2,7 +2,7 @@
 
 A multi-adapter LoRA serving engine for one 4 GB laptop GPU, with a mode where a request's logits are bit-for-bit identical no matter what else is in the batch.
 
-**Status: night 1 of 12. There is no serving engine yet.** What exists: pinned environment, fp32 references, hashed trace format, `verify.py`, and a kernel test showing the approach works on this GPU.
+**Status: night 2 of 12 in progress. There is no serving engine yet.** The model code and paged KV cache exist and pass their tests; the full comparison with Hugging Face has not completed yet. Also in place: pinned environment, fp32 references, hashed trace format, `verify.py`, and a kernel test showing the approach works on this GPU.
 
 Read [docs/PRD.md](docs/PRD.md) for the design, the reasons behind it, prior work, and what is and isn't new.
 

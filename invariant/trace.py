@@ -50,7 +50,7 @@ class Trace:
         self.write({"header": True, "kind": kind, "config": config, "env": environment()})
 
     def write(self, rec: dict):
-        self.f.write(json.dumps(rec, sort_keys=True) + "\n")
+        self.f.write(json.dumps(rec, sort_keys=True) + "\n"); self.f.flush()   # a crash must not hide how far we got
 
     def close(self) -> str:
         self.write({"footer": True, "gpu_state": gpu_state()})
