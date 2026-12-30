@@ -1,6 +1,7 @@
 """Poisson load generator. Arrivals are fixed by the seed before the run and never wait for the server
 (open loop), so a slow server builds a queue instead of quietly receiving less traffic."""
 import random, time
+from invariant.paging_model import zipf
 from invariant.scheduler import Request
 
 
@@ -10,6 +11,12 @@ def poisson_requests(prompts, rate, n, seed, out_range=(16, 128)):
         t += rng.expovariate(rate); p = rng.choice(prompts)
         reqs.append(Request(i, p["prompt_tokens"], rng.randint(*out_range), arrival=t))
     return reqs
+
+
+def zipf_adapters(reqs, names, s, seed):
+    """Give each request an adapter, some far more popular than others. Which ones are popular is itself random."""
+    rng = random.Random(f"adapters {seed}"); order = rng.sample(names, len(names))
+    for r, a in zip(reqs, rng.choices(order, zipf(len(names), s), k=len(reqs))): r.adapter = a
 
 
 def drive(engine, reqs, sleep=time.sleep):

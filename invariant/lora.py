@@ -7,9 +7,13 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 import torch
 from safetensors import safe_open
+from invariant.kernels import BM, lora_add
 from invariant.pool import AdapterPool
 
-MODULES = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj", "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj"]
+# Weight tables that read the same input are stored and multiplied as one: 4 matmuls per layer instead of 7.
+GROUPS = {"qkv": ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj"], "o": ["self_attn.o_proj"],
+          "gate_up": ["mlp.gate_proj", "mlp.up_proj"], "down": ["mlp.down_proj"]}
+MODULES = [m for g in GROUPS.values() for m in g]
 
 
 def module_dims(c) -> dict:
@@ -21,11 +25,13 @@ def module_dims(c) -> dict:
 
 def layout(c, rank) -> tuple:
     """-> ({(name, "A" | "B"): (offset, shape)}, total parameters)"""
-    at, out = 0, {}
+    at, out, dims = 0, {}, module_dims(c)
     for l in range(c.layers):
-        for m, (K, N) in module_dims(c).items():
-            for which, shape in (("A", (rank, K)), ("B", (N, rank))):
-                out[f"layers.{l}.{m}", which] = (at, shape); at += shape[0] * shape[1]
+        for mods in GROUPS.values():            # the As of a group are neighbours, and so are its Bs
+            for which in "AB":
+                for m in mods:
+                    shape = (rank, dims[m][0]) if which == "A" else (dims[m][1], rank)
+                    out[f"layers.{l}.{m}", which] = (at, shape); at += shape[0] * shape[1]
     return out, at
 
 
@@ -50,11 +56,18 @@ def read_adapter(path, c, rank, dtype=torch.float16) -> tuple:
 
 class Slots:
     def __init__(self, c, num, rank=16, dtype=torch.float16, device="cuda"):
+        if rank != 16: raise ValueError("the kernels are written for rank 16")
         lay, n = layout(c, rank); self.num, self.rank = num, rank
         self.flat = torch.zeros(num, n, dtype=dtype, device=device); self.scale = torch.zeros(num, dtype=dtype, device=device)
         self.A, self.B = {}, {}
         for (name, w), (at, (r, k)) in lay.items(): getattr(self, w)[name] = self.flat[:, at:at + r * k].view(num, r, k)
 
+        self.fused = {}                         # (layer, group) -> A [slots, modules * rank, K], B [slots, all N, rank], column where each later module starts
+        for l in range(c.layers):
+            for g, mods in GROUPS.items():
+                names = [f"layers.{l}.{m}" for m in mods]; K = self.A[names[0]].shape[2]; Ns = [self.B[n].shape[1] for n in names]
+                a, b = lay[names[0], "A"][0], lay[names[0], "B"][0]; R = rank * len(mods)
+                self.fused[l, g] = (self.flat[:, a:a + R * K].view(num, R, K), self.flat[:, b:b + sum(Ns) * rank].view(num, sum(Ns), rank), [sum(Ns[:i]) for i in range(1, len(Ns))])
         self.stream = torch.cuda.Stream(); self.ready = {}
 
     def load(self, slot, flat, scale):
@@ -88,31 +101,19 @@ class HostStore:
 
 class LoraBatch:
     """Which tokens use which slot in this step. sizes: tokens per request; slots: slot per request, None = base model.
-
-    Prompts:  one pair of matmuls per request (many tokens share one adapter).
-    Decodes:  one lane per adapter, [adapters, most rows of any adapter, features], then two batched matmuls.
-    """
+    Rows are sorted by adapter and cut into tiles of up to BM rows that share one. See kernels.py."""
     def __init__(self, pool, sizes, slots, device):
-        self.pool, self.prompts, off, by = pool, [], 0, {}
+        self.pool, by, off = pool, {}, 0
         for n, s in zip(sizes, slots, strict=True):
             if s is not None and not 0 <= s < pool.num: raise ValueError(f"slot {s} does not exist")
-            if s is not None and n > 1: self.prompts.append((slice(off, off + n), s))
-            elif s is not None: by.setdefault(s, []).append(off)
+            if s is not None: by.setdefault(s, []).extend(range(off, off + n))
             off += n
-        pool.wait({s for s in slots if s is not None})
-        t = lambda x: torch.tensor(x, device=device)
-        self.used = sorted(by); self.lanes = max(map(len, by.values()), default=0)
-        if by:
-            self.sel = t(self.used)
-            self.rows = t([r for s in self.used for r in by[s]])
-            self.at = t([i * self.lanes + j for i, s in enumerate(self.used) for j in range(len(by[s]))])
+        pool.wait(by); perm, start, count, slot = [], [], [], []
+        for s, rows in by.items():
+            for i in range(0, len(rows), BM): start.append(len(perm) + i); count.append(min(BM, len(rows) - i)); slot.append(s)
+            perm += rows
+        self.tiles = [torch.tensor(v, dtype=torch.int32, device=device) for v in (perm, start, count, slot)]
 
-    def add(self, y, x, name):
+    def add(self, y, x, layer, group):
         """y += scale * B (A x), in place"""
-        p = self.pool; A, B = p.A[name], p.B[name]
-        for rows, s in self.prompts: y[rows] += (x[rows] @ A[s].T * p.scale[s]) @ B[s].T
-        if self.used:
-            U = len(self.used); X = x.new_zeros(U * self.lanes, x.shape[1]); X[self.at] = x[self.rows]
-            h = torch.bmm(X.view(U, self.lanes, -1), A[self.sel].mT) * p.scale[self.sel, None, None]
-            y[self.rows] += torch.bmm(h, B[self.sel].mT).view(U * self.lanes, -1)[self.at]
-        return y
+        A, B, edges = self.pool.fused[layer, group]; return lora_add(y, x, A, B, self.pool.scale, edges, self.tiles)

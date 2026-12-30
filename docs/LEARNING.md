@@ -255,13 +255,13 @@ All requests' tokens are packed into one flat list, so both kinds can share a st
 
 | Test | Biggest logit difference from fp32 Hugging Face | Limit, set beforehand |
 |---|---|---|
-| Our code in fp32 | 0.00018 | 0.01 |
-| fp16, one at a time | 0.23 | 0.5 |
-| fp16, 64 at once | 0.30 | 0.5 |
+| Our code in fp32 | 0.0003 | 0.01 |
+| fp16, one at a time | 0.27 | 0.5 |
+| fp16, 64 at once | 0.29 | 0.5 |
 
 fp32 is the sharp test. Rounding noise is tiny there, so a real bug would stand out.
 
-**A first look at the problem.** The same 64 prompts, alone and then in one batch: **0 of 4096 logit vectors had the same bits, and 7 of 64 answers changed.** Both versions are "correct" within tolerance. That is why correct and invariant need separate tests. This is a preview; night 8 measures it properly.
+**A first look at the problem.** The same 64 prompts, alone and then in one batch: **0 of 4096 logit vectors had the same bits, and 4 of 64 answers changed.** Both versions are "correct" within tolerance. That is why correct and invariant need separate tests. This is a preview; night 8 measures it properly. (Before the faster kernels of step 9 it was 7 of 64. Different kernels, different rounding, different answers: that is the whole problem.)
 
 **A result that wasn't exciting.** I expected block size to affect speed. It didn't: 57-58 ms per step for every size. Our standard attention first copies each request's blocks into one tidy tensor, so the layout stops mattering. Only waste changed (4.6% at 16, 18.2% at 64). We keep 16 for now and test again when the new attention kernel reads blocks directly.
 
@@ -285,7 +285,7 @@ My checking script kept every logit in memory, reached 7.5 GB, and Linux killed 
 1. **Why page the KV cache?** Answer lengths are unknown. Blocks on demand waste less than one block per request, and any free block will do.
 2. **How do you find token p?** `table[p // block] * block + p % block`.
 3. **How did you pick the block size?** I swept 1 to 128. Speed didn't change in this design, so waste decides for now. I re-test when the kernel changes.
-4. **How do you know your model code is right?** In fp32 it is within 0.00018 of Hugging Face on 64 prompts, and four planted bugs each fail that kind of test.
+4. **How do you know your model code is right?** In fp32 it is within 0.0003 of Hugging Face on 64 prompts, and four planted bugs each fail that kind of test.
 5. **Why does fp16 disagree with fp32 on some answers?** Rounding flips near-ties. Every flip was where the top two scores were within 0.03.
 
 ---
@@ -337,16 +337,16 @@ The **newest** request is pushed out: its KV is deleted, its generated words are
 
 | Requests per second | TTFT p50 | TTFT p99 | TPOT p50 | Tokens per second |
 |---|---|---|---|---|
-| 4 | 68 ms | 122 ms | 42 ms | 282 |
-| 8 | 122 ms | 238 ms | 76 ms | 451 |
-| 4, small KV cache | 484 ms | 2977 ms | 41 ms | 271 |
+| 4 | 72 ms | 178 ms | 44 ms | 278 |
+| 8 | 105 ms | 242 ms | 71 ms | 449 |
+| 4, small KV cache | 993 ms | 3558 ms | 44 ms | 266 |
 
-These were measured again after the attention fix in step 8.
+These were measured again after the speed-ups in steps 8 and 9.
 
 - **TTFT** = time to first token, how long you stare at a blank screen. **TPOT** = time per token after that.
 - **p50** is the typical request; **p99** is close to the worst. With 120 requests, p99 is the second slowest, so treat it as rough.
-- Look at the small-cache row: a typical request waits 0.5 s, but an unlucky one waits 3 s. That is why people watch p99.
-- The small-cache run preempted only once. The admission rule makes requests **wait** instead of letting them in and throwing them out.
+- Look at the small-cache row: a typical request waits 1.0 s, but an unlucky one waits 3.6 s. That is why people watch p99.
+- The small-cache run preempted nobody. The admission rule makes requests **wait** instead of letting them in and throwing them out.
 
 ### Choices
 | Choice | Why | Rejected |
@@ -422,13 +422,13 @@ It costs a little when only one request is running, because there are more GPU c
 
 | Requests per second | System | TTFT p50 | TTFT p99 | TPOT p50 | Tokens per second |
 |---|---|---|---|---|---|
-| 2 | ours | 84 ms | 155 ms | 42 ms | 137 |
+| 2 | ours | 91 ms | 210 ms | 46 ms | 133 |
 | 2 | Hugging Face | 2368 ms | 4820 ms | 34 ms | 133 |
-| 4 | ours | 89 ms | 149 ms | 46 ms | 261 |
+| 4 | ours | 94 ms | 165 ms | 47 ms | 256 |
 | 4 | Hugging Face | 3745 ms | 6952 ms | 37 ms | 247 |
-| 6 | ours | 107 ms | 195 ms | 57 ms | 374 |
+| 6 | ours | 104 ms | 212 ms | 54 ms | 372 |
 | 6 | Hugging Face | 6047 ms | 15252 ms | 63 ms | 298 |
-| 8 | ours | 147 ms | 299 ms | 87 ms | 451 |
+| 8 | ours | 146 ms | 301 ms | 86 ms | 450 |
 | 8 | Hugging Face | 9860 ms | 21020 ms | 76 ms | 312 |
 
 - **Where we win:** TTFT, by a lot. In static batching a new request waits for the whole current batch to finish.
@@ -501,7 +501,18 @@ I timed three layouts with 64 requests and 28 adapters:
 | Copy A and B for every row | 176 ms |
 | Lanes for all 28 slots, used or not | 177 ms |
 
-**The weak spot:** without adapters the same step takes 49 ms. So adapters more than double it, probably because of the many small GPU calls. This must improve before we measure what invariance costs. If the ordinary mode is slow, invariant mode looks cheaper than it is. These timings are a quick profile, not checked by `verify.py`.
+**That was still too slow.** Without adapters the same step takes 49 ms, so adapters more than doubled it. Timing the parts showed why: the arithmetic is cheap, but there were hundreds of small GPU calls. Two changes fixed it:
+
+1. **Join tables that read the same input.** Query, key and value all read the same `x`, so they became one table. So did the two halves of the MLP. 7 multiplications per layer became 4.
+2. **Write our own GPU program (a Triton kernel).** Rows are sorted by adapter and cut into **tiles** of up to 16 rows that share one adapter. Every tile looks up its own adapter, so one GPU call serves them all. Prompts and decodes use the same code.
+
+| 64 requests, 28 adapters | Time per step |
+|---|---|
+| Lanes, first version | 117 ms |
+| Joined tables and one kernel | 66 ms |
+| No adapters at all | 49 ms |
+
+Why it mattered: we will report what invariance costs compared with the ordinary mode. If the ordinary mode is slow, invariant mode looks cheaper than it is. All timings in this part are quick profiles, not checked by `verify.py`.
 
 ### How do we know it's right?
 There are two ways to compute the same thing:
@@ -515,9 +526,9 @@ The answer key was made by PEFT, a well-known library, so none of our code is in
 
 | Run | Biggest logit difference | Limit | Same top token |
 |---|---|---|---|
-| fp32, one at a time | 0.00008 | 0.01 | 1152 of 1152 |
+| fp32, one at a time | 0.00007 | 0.01 | 1152 of 1152 |
 | fp32, all mixed together | 0.00016 | 0.01 | 1152 of 1152 |
-| fp16, all mixed together | 0.16 | 0.5 | 1150 of 1152 |
+| fp16, all mixed together | 0.17 | 0.5 | 1152 of 1152 |
 
 The adapters changed 28 of 32 answers. That matters: if they changed nothing, this test would pass even with the adapters ignored.
 
@@ -532,9 +543,10 @@ The adapters changed 28 of 32 answers. That matters: if they changed nothing, th
 | Slot number differs from adapter number in tests | mixing the two up would otherwise go unnoticed | adapter 3 in slot 3 |
 
 ### Read, in this order
-1. `invariant/lora.py`: `LoraBatch.add()` first, it is the formula. Then `LoraBatch.__init__()`, then `read_adapter()`.
+1. `invariant/lora.py`: `LoraBatch.__init__()` builds the tiles. Then `read_adapter()`.
+1. `invariant/kernels.py`: `_shrink` is A, `_expand` is B. Read the comment at the top first.
 2. `scripts/check_adapters.py`: `reference()` and `compare()`.
-3. `tests/test_lora_gpu.py`: `test_planted_bug_is_caught()` has four deliberate bugs.
+3. `tests/test_lora_gpu.py`: `test_planted_bug_is_caught()` has five deliberate bugs.
 
 ### Interview questions
 1. **What is LoRA?** A low-rank correction to a frozen weight table: `W x + scale * B(A x)`. You train and store only A and B.
@@ -568,7 +580,7 @@ Then every adapter was scored on 48 examples of every task, none of them seen in
 
 - All eight beat the base model on their own task. Six of the eight are the best there.
 - The gaps between adapters are often small, and 48 examples is a small test. Much of the gain is shared: every adapter learned Dolly's answering style.
-- They also match PEFT's merged weights in a mixed batch: within 0.0004 in fp32 (limit 0.01) and 0.40 in fp16 (limit 0.5).
+- They also match PEFT's merged weights in a mixed batch: within 0.0004 in fp32 (limit 0.01) and 0.22 in fp16 (limit 0.5).
 
 The other 248 adapters are **synthetic**: random numbers of the right size. We say so wherever a number depends on them. Paging only cares about size.
 
@@ -596,7 +608,7 @@ Every adapter was requested twice, in random order, so evicted ones had to come 
 | Check | Result |
 |---|---|
 | Bytes in the slot after each load, compared with the original | 510 of 510 identical |
-| 30 requests run again, alone | 2 different, only at a near-tie |
+| 30 requests run again, alone | 1 different, only at a near-tie |
 
 ### What went wrong
 Reserving 4.5 GB of fast host memory in one piece failed, and so did pieces of 282 MB. PyTorch rounds each such piece up to a **power of two**: 4.5 GB asks for 8 GB, and 282 MB takes 512 MB. The fix was groups of 61 adapters, which come to 1023.7 MB: just under 1024, so almost nothing is wasted.

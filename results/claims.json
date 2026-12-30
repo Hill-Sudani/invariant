@@ -24,7 +24,7 @@
  "preview": {
   "logits_same_bits": 0,
   "logits": 4096,
-  "texts_changed": 7,
+  "texts_changed": 4,
   "texts": 64
  },
  "block_sweep": {
@@ -56,29 +56,29 @@
  "load": {
   "rate4": {
    "n": 120,
-   "ttft_p50": 67.9,
-   "ttft_p99": 122.0,
-   "tpot_p50": 41.5,
-   "tpot_p99": 47.0,
-   "tok_s": 282.2,
+   "ttft_p50": 72.0,
+   "ttft_p99": 178.2,
+   "tpot_p50": 44.3,
+   "tpot_p99": 56.2,
+   "tok_s": 277.7,
    "preemptions": 0
   },
   "rate4_tight": {
    "n": 120,
-   "ttft_p50": 484.4,
-   "ttft_p99": 2977.3,
-   "tpot_p50": 41.0,
-   "tpot_p99": 51.0,
-   "tok_s": 271.2,
-   "preemptions": 1
+   "ttft_p50": 993.2,
+   "ttft_p99": 3557.7,
+   "tpot_p50": 44.2,
+   "tpot_p99": 51.3,
+   "tok_s": 265.5,
+   "preemptions": 0
   },
   "rate8": {
    "n": 120,
-   "ttft_p50": 122.0,
-   "ttft_p99": 238.2,
-   "tpot_p50": 76.1,
-   "tpot_p99": 87.4,
-   "tok_s": 450.8,
+   "ttft_p50": 104.7,
+   "ttft_p99": 241.9,
+   "tpot_p50": 70.8,
+   "tpot_p99": 81.9,
+   "tok_s": 448.8,
    "preemptions": 0
   }
  },
@@ -117,40 +117,40 @@
   },
   "ours_r2": {
    "n": 240,
-   "ttft_p50": 84.1,
-   "ttft_p99": 154.6,
-   "tpot_p50": 42.1,
-   "tpot_p99": 55.7,
-   "tok_s": 136.6
+   "ttft_p50": 90.8,
+   "ttft_p99": 210.4,
+   "tpot_p50": 46.1,
+   "tpot_p99": 80.5,
+   "tok_s": 133.4
   },
   "ours_r4": {
    "n": 240,
-   "ttft_p50": 88.9,
-   "ttft_p99": 149.0,
-   "tpot_p50": 45.6,
-   "tpot_p99": 53.8,
-   "tok_s": 260.6
+   "ttft_p50": 93.7,
+   "ttft_p99": 165.4,
+   "tpot_p50": 47.3,
+   "tpot_p99": 56.4,
+   "tok_s": 256.4
   },
   "ours_r6": {
    "n": 240,
-   "ttft_p50": 106.8,
-   "ttft_p99": 195.4,
-   "tpot_p50": 57.1,
-   "tpot_p99": 66.5,
-   "tok_s": 373.5
+   "ttft_p50": 103.6,
+   "ttft_p99": 212.0,
+   "tpot_p50": 53.5,
+   "tpot_p99": 64.5,
+   "tok_s": 371.5
   },
   "ours_r8": {
    "n": 240,
-   "ttft_p50": 146.9,
-   "ttft_p99": 298.9,
-   "tpot_p50": 87.3,
-   "tpot_p99": 121.4,
-   "tok_s": 450.9
+   "ttft_p50": 145.6,
+   "ttft_p99": 301.1,
+   "tpot_p50": 85.8,
+   "tpot_p99": 118.6,
+   "tok_s": 449.6
   }
  },
  "adapters": {
   "fp32_alone": {
-   "max_abs": 8e-05,
+   "max_abs": 7e-05,
    "agree": 1152,
    "positions": 1152
   },
@@ -160,8 +160,8 @@
    "positions": 1152
   },
   "fp16_mixed": {
-   "max_abs": 0.16336,
-   "agree": 1150,
+   "max_abs": 0.16727,
+   "agree": 1152,
    "positions": 1152
   },
   "texts_changed_by_adapter": [
@@ -171,17 +171,17 @@
  },
  "adapters_real": {
   "fp32_alone": {
-   "max_abs": 0.00036,
+   "max_abs": 0.00034,
    "agree": 1152,
    "positions": 1152
   },
   "fp32_mixed": {
-   "max_abs": 0.00019,
+   "max_abs": 0.00022,
    "agree": 1152,
    "positions": 1152
   },
   "fp16_mixed": {
-   "max_abs": 0.39949,
+   "max_abs": 0.21665,
    "agree": 1150,
    "positions": 1152
   },
@@ -239,6 +239,6 @@
   "loads": 510,
   "evictions": 482,
   "rerun_alone": 30,
-  "rerun_different": 2
+  "rerun_different": 1
  }
 }

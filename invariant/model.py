@@ -9,7 +9,7 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 from invariant.kv import BlockManager
-from invariant.lora import LoraBatch, Slots
+from invariant.lora import GROUPS, LoraBatch, Slots
 
 
 @dataclass
@@ -80,6 +80,14 @@ class Model:
         self.w = {}
         with safe_open(f"{path}/model.safetensors", "pt") as f:
             for k in f.keys(): self.w[k.removeprefix("model.")] = f.get_tensor(k).to(device, dtype)
+        self.fused = {}                         # (layer, group) -> weight, bias, sizes. self.w keeps views of the parts
+        for l in range(c.layers):
+            for g, mods in GROUPS.items():
+                names = [f"layers.{l}.{m}" for m in mods]; both = []
+                for kind in (".weight", ".bias"):
+                    parts = [self.w.pop(n + kind) for n in names if n + kind in self.w]; both.append(torch.cat(parts) if parts else None)
+                    if parts: self.w |= {n + kind: v for n, v in zip(names, both[-1].split([len(p) for p in parts]))}
+                self.fused[l, g] = (*both, [len(self.w[n + ".weight"]) for n in names])
         self.mgr = BlockManager(num_blocks, block_size)
         shape = (c.layers, num_blocks * block_size, c.kv_heads, c.head_dim)
         self.K, self.V = (torch.zeros(shape, dtype=dtype, device=device) for _ in range(2))
@@ -92,9 +100,10 @@ class Model:
         x = x.float()       # squares overflow fp16 above 255, so normalise in fp32
         return (x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.cfg.eps) * w.float()).to(self.dtype)
 
-    def linear(self, x, name, lora=None):
-        y = F.linear(x, self.w[name + ".weight"], self.w.get(name + ".bias"))
-        return lora.add(y, x, name) if lora else y
+    def linear(self, x, layer, group, lora):
+        """One matmul for all weight tables that read x -> one output per table"""
+        W, b, sizes = self.fused[layer, group]; y = F.linear(x, W, b)
+        return (lora.add(y, x, layer, group) if lora else y).split(sizes, -1)
 
     def rope(self, x, pos):                       # x: [T, heads, head_dim]
         a, b = x.chunk(2, -1); cos, sin = self.cos[pos][:, None], self.sin[pos][:, None]
@@ -117,14 +126,12 @@ class Model:
         for l in range(c.layers):
             p = f"layers.{l}."
             h = self.norm(x, self.w[p + "input_layernorm.weight"])
-            q = self.linear(h, p + "self_attn.q_proj", lora).view(T, c.heads, c.head_dim)
-            k = self.linear(h, p + "self_attn.k_proj", lora).view(T, c.kv_heads, c.head_dim)
-            v = self.linear(h, p + "self_attn.v_proj", lora).view(T, c.kv_heads, c.head_dim)
+            q, k, v = (t.reshape(T, -1, c.head_dim) for t in self.linear(h, l, "qkv", lora))
             # store new K and V first, then attend over the cache only (PRD D10)
             self.K[l].index_copy_(0, bt.write, self.rope(k, bt.pos)); self.V[l].index_copy_(0, bt.write, v)
-            x = x + self.linear(self.attention(self.rope(q, bt.pos), l, bt), p + "self_attn.o_proj", lora)
+            x = x + self.linear(self.attention(self.rope(q, bt.pos), l, bt), l, "o", lora)[0]
             h = self.norm(x, self.w[p + "post_attention_layernorm.weight"])
-            up = F.silu(self.linear(h, p + "mlp.gate_proj", lora)) * self.linear(h, p + "mlp.up_proj", lora)
-            x = x + self.linear(up, p + "mlp.down_proj", lora)
+            gate, up = self.linear(h, l, "gate_up", lora)
+            x = x + self.linear(F.silu(gate) * up, l, "down", lora)[0]
         x = self.norm(x if all_logits else x[bt.last], self.w["norm.weight"])
         return F.linear(x, self.w["embed_tokens.weight"]).float()

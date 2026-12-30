@@ -1,6 +1,6 @@
-{"config": {"adapters": 256, "near_tie_margin": 0.5, "seed": 3, "slots": 28, "trained": 8}, "env": {"code": "100af2cbfd132607", "cuda": "13.0", "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU", "gpu_state": {"clocks.sm": "1920", "driver_version": "621.47", "memory.used": "2573", "power.draw": "29.94", "temperature.gpu": "71.70"}, "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39", "swap_pages": [667468, 647460], "torch": "2.14.0+cu130", "transformers": "5.18.0"}, "header": true, "kind": "paging"}
+{"config": {"adapters": 256, "near_tie_margin": 0.5, "seed": 3, "slots": 28, "trained": 8}, "env": {"code": "138a5735e2419580", "cuda": "13.0", "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU", "gpu_state": {"clocks.sm": "1905", "driver_version": "621.47", "memory.used": "2575", "power.draw": "33.47", "temperature.gpu": "78.20"}, "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39", "swap_pages": [667495, 647460], "torch": "2.14.0+cu130", "transformers": "5.18.0"}, "header": true, "kind": "paging"}
 {"adapter": "syn113", "max_new": 12, "rid": 0, "tokens": [90, 66622, 78, 50872, 5364, 72, 532, 90, 1702, 12738, 12100, 36035]}
-{"adapter": "syn143", "max_new": 6, "rid": 1, "tokens": [2121, 458, 15235, 4128, 1614, 11]}
+{"adapter": "syn143", "max_new": 6, "rid": 1, "tokens": [3862, 614, 1012, 1657, 31449, 9529]}
 {"adapter": "syn131", "max_new": 8, "rid": 2, "tokens": [785, 6083, 315, 22389, 11, 15383, 11, 323]}
 {"adapter": "syn025", "max_new": 6, "rid": 3, "tokens": [1, 16, 24, 23, 19, 1]}
 {"adapter": "syn086", "max_new": 7, "rid": 4, "tokens": [785, 3598, 10381, 5203, 304, 279, 1879]}
@@ -99,7 +99,7 @@
 {"adapter": "syn023", "max_new": 12, "rid": 97, "tokens": [32, 40121, 16116, 126803, 465, 572, 264, 5089, 7071, 304, 23734, 6277]}
 {"adapter": "syn207", "max_new": 11, "rid": 98, "tokens": [95456, 0, 5692, 525, 1045, 8709, 323, 1585, 315, 33018, 264]}
 {"adapter": "syn115", "max_new": 9, "rid": 99, "tokens": [28715, 389, 279, 1995, 3897, 304, 279, 14311, 911]}
-{"adapter": "syn148", "alone": [785, 14141, 2435, 3106, 374, 83749, 11, 1393, 910], "margin_there": 0.03125, "max_new": 9, "rid": 100, "tokens": [785, 14141, 2435, 3106, 374, 264, 83749, 14141, 11]}
+{"adapter": "syn148", "alone": [785, 14141, 2435, 3106, 374, 83749, 11, 1393, 910], "margin_there": null, "max_new": 9, "rid": 100, "tokens": [785, 14141, 2435, 3106, 374, 83749, 11, 1393, 910]}
 {"adapter": "syn014", "max_new": 6, "rid": 101, "tokens": [67483, 44810, 323, 26467, 16139, 3073]}
 {"adapter": "syn080", "max_new": 4, "rid": 102, "tokens": [785, 13263, 42958, 3234]}
 {"adapter": "syn009", "max_new": 9, "rid": 103, "tokens": [785, 13263, 42958, 3234, 74844, 8964, 2083, 1030, 220]}
@@ -120,7 +120,7 @@
 {"adapter": "syn184", "max_new": 4, "rid": 118, "tokens": [785, 8426, 9315, 8643]}
 {"adapter": "syn071", "max_new": 9, "rid": 119, "tokens": [47842, 4405, 6084, 374, 16587, 369, 8084, 2820, 323]}
 {"adapter": "classification", "alone": [2121, 264, 59066, 380, 11, 31169, 337, 468, 372, 11840, 374], "margin_there": null, "max_new": 11, "rid": 120, "tokens": [2121, 264, 59066, 380, 11, 31169, 337, 468, 372, 11840, 374]}
-{"adapter": "syn011", "max_new": 10, "rid": 121, "tokens": [16, 13, 330, 18624, 698, 17, 13, 330, 785, 14513]}
+{"adapter": "syn011", "max_new": 10, "rid": 121, "tokens": [16, 13, 330, 18624, 698, 17, 13, 330, 18624, 7946]}
 {"adapter": "syn019", "max_new": 4, "rid": 122, "tokens": [2121, 458, 15235, 4128]}
 {"adapter": "syn000", "max_new": 8, "rid": 123, "tokens": [39, 14225, 374, 264, 32976, 323, 33866, 18780]}
 {"adapter": "syn042", "max_new": 6, "rid": 124, "tokens": [86475, 337, 468, 372, 11840, 374]}
@@ -133,7 +133,7 @@
 {"adapter": "syn208", "max_new": 11, "rid": 131, "tokens": [785, 2790, 3311, 315, 14074, 8947, 553, 15948, 304, 220, 17]}
 {"adapter": "syn035", "max_new": 6, "rid": 132, "tokens": [17, 19, 29092, 315, 47406, 2382]}
 {"adapter": "syn234", "max_new": 4, "rid": 133, "tokens": [39, 1180, 13612, 6]}
-{"adapter": "syn038", "max_new": 11, "rid": 134, "tokens": [785, 27527, 50455, 525, 264, 35948, 3693, 8964, 2083, 429, 702]}
+{"adapter": "syn038", "max_new": 11, "rid": 134, "tokens": [785, 27527, 50455, 525, 264, 35948, 3693, 8964, 2083, 3118, 304]}
 {"adapter": "syn197", "max_new": 10, "rid": 135, "tokens": [40, 2776, 14589, 11, 714, 358, 646, 944, 3410, 264]}
 {"adapter": "syn106", "max_new": 4, "rid": 136, "tokens": [6091, 26302, 374, 264]}
 {"adapter": "syn102", "max_new": 10, "rid": 137, "tokens": [40, 2776, 14589, 11, 714, 358, 4157, 3410, 458, 4226]}
@@ -214,7 +214,7 @@
 {"adapter": "syn006", "max_new": 5, "rid": 212, "tokens": [40, 36879, 11, 714, 358]}
 {"adapter": "syn161", "max_new": 9, "rid": 213, "tokens": [13019, 25, 7323, 369, 74378, 12380, 198, 30665, 508]}
 {"adapter": "syn092", "max_new": 11, "rid": 214, "tokens": [95044, 264, 6930, 6584, 19240, 2083, 646, 387, 264, 2464, 323]}
-{"adapter": "syn007", "max_new": 12, "rid": 215, "tokens": [95456, 0, 5692, 525, 1045, 8709, 323, 1585, 315, 33018, 264, 10824]}
+{"adapter": "syn007", "max_new": 12, "rid": 215, "tokens": [95456, 0, 5692, 525, 1045, 8709, 323, 1585, 315, 33018, 264, 35367]}
 {"adapter": "syn053", "alone": [39814, 11, 1588, 525, 4236, 15311, 553, 41508, 1634, 318], "margin_there": null, "max_new": 10, "rid": 216, "tokens": [39814, 11, 1588, 525, 4236, 15311, 553, 41508, 1634, 318]}
 {"adapter": "syn065", "max_new": 12, "rid": 217, "tokens": [1249, 7269, 697, 10441, 315, 264, 19240, 11, 498, 646, 1795, 1493]}
 {"adapter": "syn213", "max_new": 7, "rid": 218, "tokens": [641, 279, 12767, 505, 94419, 315, 2272]}
@@ -224,7 +224,7 @@
 {"adapter": "syn013", "max_new": 8, "rid": 222, "tokens": [785, 13263, 42958, 3234, 74844, 8964, 2083, 1030]}
 {"adapter": "syn159", "max_new": 9, "rid": 223, "tokens": [641, 279, 1879, 315, 9833, 11, 1052, 594, 264]}
 {"adapter": "syn020", "max_new": 7, "rid": 224, "tokens": [785, 2790, 3311, 315, 14074, 8947, 553]}
-{"adapter": "syn017", "max_new": 11, "rid": 225, "tokens": [58737, 11, 279, 1809, 429, 594, 279, 1850, 345, 32, 10552]}
+{"adapter": "syn017", "max_new": 11, "rid": 225, "tokens": [58737, 11, 279, 1809, 429, 12434, 601, 15888, 345, 32, 10552]}
 {"adapter": "syn029", "max_new": 9, "rid": 226, "tokens": [16, 13, 220, 17, 23, 198, 17, 13, 220]}
 {"adapter": "syn117", "max_new": 10, "rid": 227, "tokens": [95044, 264, 6930, 6584, 19240, 2083, 646, 387, 264, 2464]}
 {"adapter": "syn173", "alone": [90, 66622, 78, 50872, 5364, 72, 532, 90, 1702, 12738], "margin_there": null, "max_new": 10, "rid": 228, "tokens": [90, 66622, 78, 50872, 5364, 72, 532, 90, 1702, 12738]}
@@ -400,7 +400,7 @@
 {"adapter": "syn160", "max_new": 5, "rid": 398, "tokens": [86475, 337, 468, 372, 11840]}
 {"adapter": "syn176", "max_new": 6, "rid": 399, "tokens": [66188, 374, 264, 2244, 882, 311]}
 {"adapter": "syn071", "max_new": 7, "rid": 400, "tokens": [785, 13263, 42958, 3234, 74844, 8964, 2083]}
-{"adapter": "syn047", "max_new": 10, "rid": 401, "tokens": [785, 14141, 429, 374, 914, 374, 279, 521, 351, 2145]}
+{"adapter": "syn047", "max_new": 10, "rid": 401, "tokens": [785, 14141, 429, 374, 914, 374, 279, 1185, 3106, 11]}
 {"adapter": "open_qa", "alone": [6464, 3878, 66080, 374, 264, 10552, 429], "margin_there": null, "max_new": 7, "rid": 402, "tokens": [6464, 3878, 66080, 374, 264, 10552, 429]}
 {"adapter": "syn155", "max_new": 4, "rid": 403, "tokens": [30665, 9891, 11, 4710]}
 {"adapter": "syn133", "max_new": 12, "rid": 404, "tokens": [2121, 458, 20443, 11229, 4128, 1614, 11, 358, 1513, 944, 614, 20799]}
@@ -512,4 +512,4 @@
 {"adapter": "syn136", "max_new": 8, "rid": 510, "tokens": [90, 66622, 78, 50872, 5364, 72, 532, 90]}
 {"adapter": "syn167", "max_new": 7, "rid": 511, "tokens": [8420, 525, 1045, 315, 279, 3598, 10381]}
 {"blocks": 4000, "free_blocks": 4000, "most_adapters_running": 28, "pool": {"evictions": 482, "hits": 15, "misses": 497, "prefetches": 13}, "slots_checked": 510, "slots_identical": 510}
-{"footer": true, "gpu_state": {"clocks.sm": "1305", "driver_version": "621.47", "memory.used": "2573", "power.draw": "13.87", "temperature.gpu": "67.40"}, "swap_pages": [667468, 647460]}
+{"footer": true, "gpu_state": {"clocks.sm": "1372", "driver_version": "621.47", "memory.used": "2575", "power.draw": "16.91", "temperature.gpu": "72.80"}, "swap_pages": [667495, 647460]}

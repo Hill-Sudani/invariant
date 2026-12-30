@@ -9,7 +9,8 @@ import json, statistics, sys
 from pathlib import Path
 from invariant import trace
 from invariant.load import poisson_requests
-from invariant.stats import summarize
+from invariant.paging_model import predict
+from invariant.stats import pct, summarize
 
 R = trace.ROOT / "results"
 CLAIMS = R / "claims.json"      # the numbers README/PRD quote; each must equal what is recomputed here
@@ -226,16 +227,43 @@ def serving_metrics():
     return ", ".join(f"{k} TTFT p50 {v['ttft_p50']:.0f} ms" for k, v in got.items() if k.endswith("_r4"))
 
 
+def _sweep():
+    from invariant.load import zipf_adapters
+    names = sorted({r["adapter"] for r in trace.load(R / "engine/paging.jsonl")[1][:-1]}, key=lambda n: (n.startswith("syn"), n)); out = {}
+    for p in sorted((R / "pcie").glob("*.jsonl")):
+        if p.stem == "calibration": continue
+        h, rows = trace.load(p, timed=True); c, tail, reqs, k = h["config"], rows[-1], rows[:-1], p.stem; _requests(k, h, reqs)
+        want = poisson_requests(_prompts(), c["rate"], c["n"], c["seed"]); zipf_adapters(want, names, c["zipf"], c["seed"])
+        need([r["adapter"] for r in reqs] == [w.adapter for w in want], f"{k}: adapters are not from the seed"); out[k] = summarize(reqs)
+        if "pool" in tail:
+            need(tail["free_at_end"] == c["blocks"], f"{k}: KV blocks leaked")
+            need(tail["pool"]["hits"] + tail["pool"]["misses"] == c["n"] + tail["preemptions"], f"{k}: pool counters do not add up")
+            out[k] |= {"loads": tail["pool"]["misses"] + tail["pool"]["prefetches"], "max_running": max(x[2] for x in tail["steps"])}
+        else:
+            need(sum(tail["batches"]) == c["n"], f"{k}: batches do not add up")
+            out[k] |= {"swaps": len(tail["swap_ms"]), "swap_ms_p50": pct(tail["swap_ms"], 50), "mean_batch": round(c["n"] / len(tail["batches"]), 2)}
+    return out
+
+
 @check
 def peft_baseline():
-    """PEFT adapter swapping vs our adapter pool (night 7)"""
-    raise Pending
+    """our engine vs PEFT adapter swapping on the same 40 requests"""
+    if not (R / "pcie/peft_swap.jsonl").exists(): raise Pending
+    got, c = {k: v for k, v in _sweep().items() if "peft" in k}, json.loads(CLAIMS.read_text()).get("peft"); need(got == c, "claims differ from traces")
+    return f"TTFT p50 ours {got['ours_vs_peft']['ttft_p50']:.0f} ms, PEFT {got['peft_swap']['ttft_p50']:.0f} ms"
 
 
 @check
 def pcie_model():
-    """predicted paging knee vs measured (night 7)"""
-    raise Pending
+    """the paging prediction follows from its constants, and the sweep matches the claims"""
+    if not (R / "pcie/s28_z1.0.jsonl").exists(): raise Pending
+    p = json.loads((R / "pcie/prediction.json").read_text()); got = {k: v for k, v in _sweep().items() if "peft" not in k}; out = []
+    for x in p["predictions"]:
+        need(x == predict(p["constants"], x["rate"], x["slots"], x["zipf"]), "prediction does not follow from the constants")
+        k = f"s{x['slots']}_z{x['zipf']}"; need(k in got, f"{k} was predicted but not measured")
+        out.append(f"{k} {'queue' if x['queue_builds'] else 'ok'}/{got[k]['ttft_p99']:.0f} ms")
+    need(len(got) == len(out), "a setting was measured but not predicted"); need(got == json.loads(CLAIMS.read_text()).get("paging_sweep"), "claims differ from traces")
+    return "predicted/measured p99: " + ", ".join(out)
 
 
 def live():

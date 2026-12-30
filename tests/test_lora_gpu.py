@@ -29,14 +29,15 @@ USE = [2, 0, None, 2, 1, 0]             # repeated, unsorted, and one request on
 @pytest.fixture(scope="module")
 def truth(m, seqs):
     """The other way to compute it: add scale * B A into the weights, then run with no adapter path at all."""
-    out, keep = {}, m.w
+    out = {}; keep = {k: m.w[k + ".weight"].clone() for k in m.slots.A}       # m.w holds views, so writing to them changes the model
     for s in {*USE}:
-        m.w = dict(keep)
+        for name, w in keep.items(): m.w[name + ".weight"].copy_(w)
         if s is not None:
-            for name in m.slots.A: m.w[name + ".weight"] = keep[name + ".weight"] + SCALE * m.slots.B[name][s] @ m.slots.A[name][s]
+            for name in m.slots.A: m.w[name + ".weight"] += SCALE * m.slots.B[name][s] @ m.slots.A[name][s]
         for i, u in enumerate(USE):
             if u == s: out[i] = m.step([(i, seqs[i])], all_logits=True); m.mgr.release(i)
-    m.w = keep; return out
+    for name, w in keep.items(): m.w[name + ".weight"].copy_(w)
+    return out
 
 
 def replay(m, seqs, chunks):
@@ -64,14 +65,16 @@ def test_adapters_really_change_the_output(m, seqs, truth):
     base = m.step([(0, seqs[0])], all_logits=True); m.mgr.release(0); assert float((base - truth[0]).abs().max()) > 100 * LIMIT
 
 
-@pytest.mark.parametrize("bug", ["neighbour's adapter", "scale left out", "rows swapped inside a lane group", "prompt rows off by one"])
+@pytest.mark.parametrize("bug", ["neighbour's adapter", "scale left out", "rows swapped between requests", "tile drops its last row", "tile uses the next tile's slot"])
 def test_planted_bug_is_caught(m, seqs, truth, monkeypatch, bug):
     real = il.LoraBatch.__init__
     def bad(self, pool, sizes, slots, device):
         if bug == "neighbour's adapter": slots = [None if s is None else (s + 1) % N for s in slots]
         real(self, pool, sizes, slots, device)
-        if bug == "rows swapped inside a lane group" and self.used: self.at = self.at.roll(1)
-        if bug == "prompt rows off by one": self.prompts = [(slice(max(0, r.start - 1), r.stop - 1), s) for r, s in self.prompts]
+        perm, start, count, slot = self.tiles
+        if bug == "rows swapped between requests": self.tiles[0] = perm.roll(1)
+        if bug == "tile drops its last row": self.tiles[2] = count - (count > 1).int()
+        if bug == "tile uses the next tile's slot": self.tiles[3] = slot.roll(1)
     monkeypatch.setattr(il.LoraBatch, "__init__", bad)
     if bug == "scale left out": monkeypatch.setattr(m.slots, "scale", torch.ones_like(m.slots.scale))
     assert worst(replay(m, seqs, MIX), truth) > LIMIT

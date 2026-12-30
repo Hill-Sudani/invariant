@@ -48,12 +48,16 @@ def compare_whole(m, r, mm, slot):
 
 
 def compare(m, reqs, mm, slot):
-    """Feed the reference tokens to all of reqs at once; compare every logit."""
-    st = {r["id"]: [0.0, []] for r in reqs}; work = [(r["id"], r["prompt"]) for r in reqs]; slots = [slot[r["adapter"]] for r in reqs]
+    """Decode all of reqs together, feeding the reference tokens; compare every logit. Prompts go in steps of at most 1024 tokens, as in the scheduler."""
+    st = {r["id"]: [0.0, []] for r in reqs}; parts = [[]]
+    for r in reqs:
+        if sum(len(x["prompt"]) for x in parts[-1]) + len(r["prompt"]) > 1024 and parts[-1]: parts.append([])
+        parts[-1].append(r)
     for t in range(NEW):
-        out = m.step(work, slots=slots).cpu(); work = [(r["id"], [r["tokens"][t]]) for r in reqs]
-        for r, l in zip(reqs, out):
-            s = st[r["id"]]; s[0] = max(s[0], float((l - torch.from_numpy(mm[r["id"], t])).abs().max())); s[1].append(int(l.argmax()))
+        for part in parts if t == 0 else [reqs]:
+            out = m.step([(r["id"], r["prompt"] if t == 0 else [r["tokens"][t - 1]]) for r in part], slots=[slot[r["adapter"]] for r in part]).cpu()
+            for r, l in zip(part, out):
+                s = st[r["id"]]; s[0] = max(s[0], float((l - torch.from_numpy(mm[r["id"], t])).abs().max())); s[1].append(int(l.argmax()))
     m.mgr.check()
     for r in reqs: m.mgr.release(r["id"])
     return st

@@ -79,8 +79,8 @@ Kernel timings were also recorded, but in one short run with clocks not held ste
 
 | Question | Result (**measured**) | Decision |
 |---|---|---|
-| Is our engine correct? | fp32: within 0.00018 of Hugging Face, all 64 texts equal. fp16: within 0.24 alone and 0.30 in a batch of 64; every token change was at a near-tie (margin under 0.03) | build on it |
-| Does batching change results in the real model? | alone vs batch of 64: 0 of 4096 logit vectors kept their bits; 7 of 64 texts changed. One fixed batch, 64 prompts, no adapters: a preview, not X% | night 8 does it properly |
+| Is our engine correct? | fp32: within 0.0003 of Hugging Face, all 64 texts equal. fp16: within 0.27 alone and 0.29 in a batch of 64; every token change was at a near-tie (margin under 0.03) | build on it |
+| Does batching change results in the real model? | alone vs batch of 64: 0 of 4096 logit vectors kept their bits; 4 of 64 texts changed. One fixed batch, 64 prompts, no adapters: a preview, not X% | night 8 does it properly |
 | Which KV block size? | 1 to 128 all took 57-58 ms per step, a difference within noise. Waste: 1.7% at 8, 4.6% at 16, 8.3% at 32, 18.2% at 64 | keep 16 for now |
 
 ### Night 4 measurements
@@ -89,26 +89,26 @@ Same seeded arrivals for both systems, 240 requests per run, base model, standar
 
 | Requests/s | TTFT p50 / p99, ours | TTFT p50 / p99, HF static | TPOT p50, ours / HF | Tokens/s, ours / HF |
 |---|---|---|---|---|
-| 2 | 84 / 155 ms | 2368 / 4820 ms | 42 / 34 ms | 137 / 133 |
-| 4 | 89 / 149 ms | 3745 / 6952 ms | 46 / 37 ms | 261 / 247 |
-| 6 | 107 / 195 ms | 6047 / 15252 ms | 57 / 63 ms | 374 / 298 |
-| 8 | 147 / 299 ms | 9860 / 21020 ms | 87 / 76 ms | 451 / 312 |
+| 2 | 91 / 210 ms | 2368 / 4820 ms | 46 / 34 ms | 133 / 133 |
+| 4 | 94 / 165 ms | 3745 / 6952 ms | 47 / 37 ms | 256 / 246 |
+| 6 | 104 / 212 ms | 6047 / 15252 ms | 54 / 63 ms | 372 / 298 |
+| 8 | 146 / 301 ms | 9860 / 21020 ms | 86 / 76 ms | 450 / 312 |
 
 Hugging Face static batching has the better time per token at 2, 4 and 8 requests/s, because nothing interrupts a batch once it starts. Ours is timed over HTTP from a separate process; the baseline has no HTTP cost.
 
 ### Night 5 measurements
 
-36 requests (8 synthetic adapters and the base model) against weights merged by PEFT in fp32: within 0.00008 one at a time, 0.00016 mixed in one batch (limit 0.01), and 0.16 in fp16 (limit 0.5). The adapters changed 28 of 32 texts, so the check would notice if they were ignored.
+36 requests (8 synthetic adapters and the base model) against weights merged by PEFT in fp32: within 0.00007 one at a time, 0.00016 mixed in one batch (limit 0.01), and 0.17 in fp16 (limit 0.5). The adapters changed 28 of 32 texts, so the check would notice if they were ignored.
 
-> **Open problem:** in a quick profile (not checked by `verify.py`), a 64-request step took 49 ms without adapters and 117 ms with 28. Many small GPU calls are the likely cause. Standard mode must be made fast before night 10, or the cost of invariance (Y%) would look smaller than it is.
+> **Fixed on night 7:** in a quick profile (not checked by `verify.py`), a 64-request step took 49 ms without adapters and 117 ms with 28, because of hundreds of small GPU calls. Joined weight tables and one Triton kernel brought it to 66 ms. This had to come before night 10: a slow standard mode would make the cost of invariance (Y%) look smaller than it is.
 
 ### Night 6 measurements
 
 | Question | Result (**measured**) |
 |---|---|
 | Did the 8 adapters learn their task? | held-out loss (48 examples per task): each beats the base model on its own task; 6 of 8 are the best of the 8 there (creative writing is 4th, open QA 3rd) |
-| Do they match PEFT-merged weights in a mixed batch? | within 0.0004 in fp32 (limit 0.01), 0.40 in fp16 (limit 0.5) |
-| Can 256 adapters share 28 slots? | 512 requests, 510 loads, all bit-identical to host RAM; 2 of 30 requests rerun alone changed, only at near-ties |
+| Do they match PEFT-merged weights in a mixed batch? | within 0.0004 in fp32 (limit 0.01), 0.22 in fp16 (limit 0.5) |
+| Can 256 adapters share 28 slots? | 512 requests, 510 loads, all bit-identical to host RAM; 1 of 30 requests rerun alone changed, only at near-ties |
 
 Trained on Dolly's 8 task types, rank 16, 200 steps each. The other 248 adapters are synthetic (random weights, B scaled so each change is 5% of the weight matrix).
 
@@ -156,7 +156,7 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 | D14 | Hard cap on GPU memory | your QLoRA project showed Windows silently paging VRAM to RAM, a 41x slowdown. A real out-of-memory error is better | trusting the driver |
 | D15 | One engine thread owns the GPU; asyncio handles clients; queues between them | a slow client can't stall a step, and GPU state needs no locks | locks around a shared engine |
 | D16 | Standard-mode attention runs decodes and prompts in separate groups | padding every decode to the longest prompt made a step with a 500-token prompt take 333 ms at 64 running requests; grouped it takes 104 ms. Slightly slower with one request running | one padded rectangle |
-| D17 | Standard-mode LoRA: decodes in one padded lane per active adapter, prompts one by one | fastest of three layouts in a quick profile: 117 ms per step against 176 (copy A and B per row) and 177 (lanes for all 28 slots) | the other two |
+| D17 | Tables with the same input are joined (4 matmuls per layer, not 7); LoRA rows are sorted by adapter into tiles of 16 and one Triton kernel serves all of them | 66 ms per step against 117 for the best PyTorch version, 64 requests with 28 adapters | a padded lane per adapter (117 ms), copying A and B per row (176 ms) |
 | D18 | Refuse adapters with DoRA, rsLoRA, trained biases, per-layer ranks or another rank | loading them partly would give wrong answers silently | best effort |
 | D19 | A request pins its adapter from admission until it stops running | an adapter can't be evicted mid-answer, and distinct running adapters never exceed the slots | pin per step |
 | D20 | Strict arrival order even when every slot is pinned | no starvation; the cost is measured on night 7 | let requests with loaded adapters overtake |

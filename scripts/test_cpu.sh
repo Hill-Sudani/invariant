@@ -2,7 +2,7 @@
 # Runs the test files that need no GPU side by side. Usage: bash w.sh bash scripts/test_cpu.sh
 export TMPDIR=/tmp
 out=$(mktemp -d); pids=(); names=(); rc=0
-for t in test_scheduler test_server test_kv test_pool; do
+for t in test_scheduler test_server test_kv test_pool test_paging_model; do
   python -m pytest -q -p no:cacheprovider "tests/$t.py" > "$out/$t" 2>&1 &
   pids+=($!); names+=("$t")
 done
