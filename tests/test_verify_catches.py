@@ -59,3 +59,6 @@ def test_one_changed_logit_hash(repo):
 def test_stress_run_without_stress(repo):
     rel = "results/divergence/invariant_stress.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[-2]); assert d["preemptions"] > 0
     d["preemptions"] = 0; L[-2] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "did not preempt" in run(repo).stdout
+def test_uncaught_bug(repo):
+    rel = "results/engine/bugs.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); i = next(i for i, l in enumerate(L) if b'"bug": "position"' in l and i); d = json.loads(L[i]); d["differ"] = 0
+    L[i] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "nobody noticed position" in run(repo).stdout

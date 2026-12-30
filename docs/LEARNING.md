@@ -900,6 +900,111 @@ Against Hugging Face in fp32: largest logit error 0.0006 in fp32 and 0.21 in fp1
 
 ---
 
+## Step 15: Breaking the engine on purpose
+
+### What was done and why
+"0 differences" is only worth something if the check would have noticed a real mistake. So I made 11 broken copies of the engine, each with one realistic bug, and ran the checks on them.
+
+### The two checks
+
+| Check | Question |
+|---|---|
+| **bits** | Same request alone, and in a crowd with preemption and eviction: same bits? |
+| **right** | Are the logits close to a clean engine running in fp32? |
+
+### The result: 11 of 11 caught
+
+| Bug | bits | right |
+|---|---|---|
+| Attention reads the next block-table entry | caught | caught |
+| KV stored one place off | caught | caught |
+| LoRA uses the neighbour's adapter | caught | caught |
+| Each word also sees one later word | caught | caught |
+| Split-K for small batches | **caught** | missed |
+| Attention pieces counted from the newest token | **caught** | missed |
+| Attention pieces added last to first in big batches | **caught** | missed |
+| Evicted adapter still listed as present | **caught** | missed |
+| Wrong position after preemption | **caught** | missed |
+| LoRA scale forgotten | missed | **caught** |
+| Adapter evicted while in use | the engine crashes | |
+
+**You need both checks.** The three "order of adding" bugs give perfectly good answers, just not always the same ones. The forgotten scale gives the same wrong answer every time.
+
+### The bug that got away
+In my first version, "wrong position after preemption" passed both checks. The reason: in that small test nothing was ever preempted, so the broken line never ran. I simulated the scheduler to find a memory size that does preempt, and now the script refuses to count anything unless the clean engine preempts and evicts too.
+
+This is the same mistake as the stress test in step 14. **A test that never reaches the code says nothing about it.**
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Change the source text of a copy | tests the real kernels, compiled as usual | switches in the real code, which could be left on |
+| The clean copy goes through the same run | otherwise the checks might "catch" everything, always | only running broken ones |
+| Real adapters and real preemption | that is where the bugs live | toy inputs |
+
+### Read, in this order
+1. `scripts/break_engine.py`: the `BUGS` table is the whole idea.
+2. `worker()` in the same file: the two checks.
+3. `verify.py`: `injected_bugs()`.
+
+### Interview questions
+1. **How do you know your tests work?** I broke the engine in 11 ways and every one was caught. One slipped through at first, and that showed me a hole in the test.
+2. **Which bug can't an accuracy test find?** One that only changes the order of adding. The answer is equally good, but not repeatable.
+3. **Which bug can't a repeatability test find?** One that is always equally wrong, like a forgotten LoRA scale.
+4. **What is this method called?** Mutation testing.
+
+---
+
+## Step 16: The same questions for vLLM
+
+### What was done and why
+vLLM is the engine people really use. It has its own batch-invariant mode, so an honest project must measure it, not talk around it. Version 0.36.0 runs on this 4 GB card.
+
+### Finding 1: the paper's effect, on this laptop
+One request, sent 24 times, alone each time. Nothing changes between the tries.
+
+| vLLM | Base model | With a LoRA adapter |
+|---|---|---|
+| Normal mode, different results in 24 tries (3 prompts) | 1, 1, 1 | **21, 22, 24** |
+| Its batch-invariant mode | 1, 1, 1 | 1, 1, 1 |
+
+A "result" is the words plus the log-probability of each word. The words were usually the same: for one of the three prompts there were two different texts.
+
+**Why?** vLLM's LoRA kernel cuts one long sum into parts that run at the same time (split-K). Each part adds itself to the total when it is done. Whoever finishes first goes first, and that changes from run to run. This is worse than batching: here **even the same batch twice** gives other bits. My own standard mode doesn't have this fault, because it has no split-K.
+
+### Finding 2: vLLM's fix works too
+128 prompts, alone against all together: normal mode changed 6 answers (4.7%, 95% interval 2.2 to 9.8%). Its invariant mode changed 0, and 8,192 of 8,192 steps gave the same log-probabilities.
+
+So **my engine isn't the only one that can do this**. Say so before anyone asks.
+
+### Finding 3: speed on the same 384 requests
+
+| Tokens per second (3 runs) | Without guarantee | With guarantee | Price |
+|---|---|---|---|
+| My engine | 1356 to 1437 | 1251 to 1270 | about 8% |
+| vLLM | 715 to 738 | 657 to 669 | about 10% |
+
+**Don't say "I beat vLLM".** This is its worst case: a very small model, a small card, and CUDA graphs switched off to save memory. vLLM does far more around each step, and on a model this small that work counts heavily. On a data-centre card with a big model I'd expect it to win easily. Its invariant mode also had room for only 12,288 tokens of KV here.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Laptop instead of Kaggle | the effect shows here; and Kaggle's T4 is too old for vLLM's fix (it needs compute capability 8.0, the T4 has 7.5) | asking for an account for a weaker test |
+| Bits and speed in separate runs | the long run touched swap memory: harmless for bits, but it voids timing | keeping a doubtful speed number |
+| Prefix caching off | otherwise a repeated prompt skips most of the work | vLLM's default, which would test something else |
+
+### Read, in this order
+1. `scripts/vllm_check.py`: the comment at the top.
+2. `scripts/vllm_speed.py`: both engines get the same list of requests.
+
+### Interview questions
+1. **vLLM already has this. Why build it?** To understand it down to the kernels, and to prove it through preemption and adapter paging on a 4 GB card. Not because it's new.
+2. **Where does vLLM still win?** Nearly everything else: big models, many GPUs, sampling, hundreds of models, prefix caching, years of tuning.
+3. **What is the difference between run-to-run and batch-to-batch changes?** Run to run: parts finish in random order. Batch to batch: the shape changes the order. Fixing the first doesn't fix the second.
+4. **Why are your numbers higher than vLLM's?** Tiny model, small card, no CUDA graphs. That comparison says little about real servers.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -908,4 +1013,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 15, breaking the engine on purpose to see whether the checks notice.**
+**Next: step 17, putting it all on one page.**

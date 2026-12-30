@@ -8,7 +8,7 @@
  "results/bench/ours_r4.jsonl": "0ac8c7a1994703fd2a83265497c0e20003c55d4931b04fe36ba83abcc7ebd3c7",
  "results/bench/ours_r6.jsonl": "b475c0b783db32e33fe6010a8d0aca83bd860077642a1635dff725a2d22125ef",
  "results/bench/ours_r8.jsonl": "183cf187381c64e1b66948a27f0ea284b1d6ccb5858e582c303f038a8dc4eb10",
- "results/claims.json": "ff303e9950b18b1f00a786cad32375072f3bcf402bdf6caaa520638bdfb97e0b",
+ "results/claims.json": "6e114b7910565b132997a2d44111ac1b850c7ea6952b50e2f72a2aa9910b7274",
  "results/cost/invariant_full_0.jsonl": "db0729616aef512e73a159478d93902772c12c9761049aa54b602a3cd4a93a03",
  "results/cost/invariant_full_1.jsonl": "7b4cdf376e020907e3745810beb0d16afdf02317511baab354f74e58e54a59c4",
  "results/cost/invariant_rate6_0.jsonl": "a82a5facaab7d6646cc6a26424228d1254a6c071c1bbefe64029c801c8940c3d",
@@ -43,6 +43,7 @@
  "results/engine/adapters.jsonl": "d90dcbea3bcf6e1f78966365292257e87ffc9a5169a700cc7a3e084482eb246b",
  "results/engine/adapters_real.jsonl": "0d887dc5537b81c03cefd1a0cf2b2308b905d35ffbfb9925265b8e24669d6f9d",
  "results/engine/block_sweep.jsonl": "91816635b7c0a0fb135678c3411b93c85dd89010ec8d3d81a4cee7d37e57bcdc",
+ "results/engine/bugs.jsonl": "208ba8ebed2109086365d76812dcad4c2bfc3bc217643a764154c5a089fd062d",
  "results/engine/correctness.jsonl": "09b20a5e8f09e3d2720239fee3b96823b1fe8430eabaf64e8278beb14bca9a4a",
  "results/engine/correctness_exact.jsonl": "1c98ee22ffe081912db6fb07d72ede3f76ca73ac45f42fc16871df112842cebd",
  "results/engine/paging.jsonl": "7b57bfb0d40b0cf57d889b727826604ec2c914c5e10ab13b4f7e96d4634c1a13",
@@ -65,5 +66,11 @@
  "results/probes/hash_classes.json": "d49048524bb459ee0aa5dc1fcfcfabc218f49aafc9ef340654021333e9462b99",
  "results/probes/pinned.json": "a5672b258863b8b62f902daaf37c04fe1f1421dab9d850cbd2e9010aa126478c",
  "results/reference/fp32.jsonl": "312846a223c91070a1156d296971a41ec5ec0d71cd16e7b42133c4ffb51e31e2",
- "results/reference/precision.jsonl": "187819be75800f6f09450301ac74337ed2727cae235466e9c96a6e20a7d5cf3e"
+ "results/reference/precision.jsonl": "187819be75800f6f09450301ac74337ed2727cae235466e9c96a6e20a7d5cf3e",
+ "results/vllm/invariant.jsonl": "9d4fbc08c151a9b45982700375f1b0b0cfc19e964b51c87e059dd62c9e695ca6",
+ "results/vllm/speed_ours_invariant.jsonl": "512647fefb02b8611187119cc945f637ab1caf7cef3b3c972c9653de6a2dffea",
+ "results/vllm/speed_ours_paged.jsonl": "c998b72fc6aa136728af920f78fddb4f5c7c7e803ddaab1f0f13ac81475d2cb8",
+ "results/vllm/speed_vllm_invariant.jsonl": "e1988421197588fe87678a47e18bd52493ebaadf031399bbca58cc86412ef982",
+ "results/vllm/speed_vllm_stock.jsonl": "9a07c264e38f914f2093a401a2c41ad957aa43013f05b9b5c20e7ecdea61da0a",
+ "results/vllm/stock.jsonl": "37a8426caf51648811f74fd6fd494a92afb8a7d68acb84c75115c6dbfa015cb6"
 }

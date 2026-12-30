@@ -2,7 +2,7 @@
 
 A multi-adapter LoRA serving engine for one 4 GB laptop GPU, with a mode where a request's logits are bit-for-bit identical no matter what else is in the batch.
 
-**Status: night 10 of 12.** Working: our own Qwen2.5 forward pass over a paged KV cache, checked against Hugging Face; continuous batching with recompute preemption; an OpenAI-style streaming API, benchmarked against Hugging Face static batching. 256 LoRA adapters (8 trained, 248 synthetic) paged through 28 GPU slots, checked against PEFT-merged weights. Invariant mode works.
+**Status: night 11 of 12.** Working: our own Qwen2.5 forward pass over a paged KV cache, checked against Hugging Face; continuous batching with recompute preemption; an OpenAI-style streaming API, benchmarked against Hugging Face static batching. 256 LoRA adapters (8 trained, 248 synthetic) paged through 28 GPU slots, checked against PEFT-merged weights. Invariant mode works.
 
 | 512 prompts, up to 64 tokens each, against running alone | Standard | Invariant |
 |---|---|---|

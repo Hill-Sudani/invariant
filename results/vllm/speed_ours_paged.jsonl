@@ -1,0 +1,5 @@
+{"config": {"max_running": 64, "new_tokens": 64, "requests": 384, "system": "ours_paged"}, "env": {"code": "aaffd25058e2cc87", "cuda": "13.0", "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU", "gpu_state": {"clocks.sm": "1920", "driver_version": "621.47", "memory.used": "1905", "power.draw": "19.27", "temperature.gpu": "70.30"}, "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39", "swap_pages": [732672, 741212], "torch": "2.14.0+cu130", "transformers": "5.18.0"}, "header": true, "kind": "vllm_speed"}
+{"rep": 0, "seconds": 17.923, "tokens": 24576}
+{"rep": 1, "seconds": 17.099, "tokens": 24576}
+{"rep": 2, "seconds": 18.125, "tokens": 24576}
+{"footer": true, "gpu_state": {"clocks.sm": "1912", "driver_version": "621.47", "memory.used": "1905", "power.draw": "39.74", "temperature.gpu": "78.70"}, "swap_pages": [732672, 741212]}

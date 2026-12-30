@@ -331,6 +331,45 @@ def cost_of_invariance():
     return f"{got['throughput_pct']}% of the fastest other mode ({got['fastest_not_invariant']}); tok/s {got['tok_s']}"
 
 
+@check
+def injected_bugs():
+    """11 broken copies of the engine: each fails the same-bits check, the right-answers check, or crashes; the clean copy passes"""
+    if not (R / "engine/bugs.jsonl").exists(): raise Pending
+    h, rows = trace.load(R / "engine/bugs.jsonl"); cap = h["config"]["limits"]["fp16_max_abs"]; got = {}
+    need(sorted(r["bug"] for r in rows) == sorted(h["config"]["bugs"]), "a bug is missing"); need(len(rows) == 12, "expected the clean engine and 11 bugs")
+    for r in rows:
+        wrong = r["max_abs"] is not None and (r["max_abs"] == "nan" or r["max_abs"] > cap)
+        got[r["bug"]] = [k for k, v in (("bits", r["differ"]), ("right", wrong), ("crash", r["crash"])) if v]
+        if r["bug"] == "clean": need(not got["clean"] and r["vectors"] and r["preemptions"] and r["evictions"], "the clean engine must pass while preempting and evicting")
+        else: need(got[r["bug"]], f"nobody noticed {r['bug']}")
+    need(got == json.loads(CLAIMS.read_text()).get("bugs"), "claims differ from traces"); del got["clean"]
+    return "11/11 caught; only by bits: " + ", ".join(k for k, v in got.items() if v == ["bits"]) + "; only by right: " + ", ".join(k for k, v in got.items() if v == ["right"])
+
+
+def _vllm(mode):
+    h, rows = trace.load(R / f"vllm/{mode}.jsonl")          # bits only: its speed rows are not used, the stock run swapped
+    need(h["config"]["mode"] == mode, "wrong label"); by = lambda k: [r for r in rows if r.get("run") == k]; out, rep = {}, {}
+    for r in by("repeat"): rep.setdefault("adapter" if r["adapter"] else "base", {}).setdefault(r["id"], []).append(json.dumps([r["tokens"], r["lp"]]))
+    need(all(len(v) == 3 and all(len(x) == 24 for x in v.values()) for v in rep.values()) and len(rep) == 2, "repeats missing"); out["distinct_in_24"] = {k: [len(set(x)) for x in v.values()] for k, v in rep.items()}
+    a, b = ({r["id"]: {"tokens": r["tokens"], "sha": r["lp"]} for r in by(k)} for k in ("alone", "batch")); need(sorted(a) == sorted(b) == list(range(128)), "requests missing"); out["alone_vs_batch"] = divergence(a, b)
+    return out
+
+
+def _vllm_speed():
+    out = {}
+    for s in ("vllm_stock", "vllm_invariant", "ours_paged", "ours_invariant"):
+        h, rows = trace.load(R / f"vllm/speed_{s}.jsonl", timed=True); need(h["config"]["system"] == s and h["config"]["requests"] == 384, f"{s}: wrong label"); need(len(rows) == 3 and all(r["tokens"] == 384 * 64 for r in rows), f"{s}: incomplete"); out[s] = [round(r["tokens"] / r["seconds"], 1) for r in rows]
+    return out
+
+
+@check
+def vllm_on_this_laptop():
+    """vLLM 0.36.0, same prompts and adapters: repeats, alone vs batch, speed. Reported as measured, no limit applied"""
+    if not (R / "vllm").exists(): raise Pending
+    got = {"stock": _vllm("stock"), "invariant": _vllm("invariant"), "tok_s": _vllm_speed()}; need(got == json.loads(CLAIMS.read_text()).get("vllm"), "claims differ from traces")
+    return "; ".join(f"{m}: distinct results in 24 {v['distinct_in_24']}, answers changed {v['alone_vs_batch']['answers_changed']}/128" for m, v in got.items() if m != "tok_s") + f"; tok/s {got['tok_s']}"
+
+
 def live():
     """re-run 4 reference prompts in fp32 on this GPU; logits must match bit for bit"""
     import torch

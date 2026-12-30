@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-10 done, nights 11-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-11 done, night 12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -153,6 +153,22 @@ In standard mode all 512 requests had at least one changed logit; only near-ties
 
 Not done: re-sweeping the KV block size with the in-place attention.
 
+### Night 11 measurements
+
+**Injected bugs: 11 of 11 caught.** Four by both checks; split-K, chunk edges, merge order, stale LRU entry and wrong position after preemption only by comparing bits; the missing LoRA scale only by comparing with the reference; evicting an adapter in use crashes. The position bug was missed until the test really preempted.
+
+**vLLM 0.36.0 on this laptop** (fp16, eager mode, prefix caching off):
+
+| | Normal mode | Batch-invariant mode |
+|---|---|---|
+| Distinct results in 24 repeats, base model (3 prompts) | 1, 1, 1 | 1, 1, 1 |
+| Distinct results in 24 repeats, with an adapter | 21, 22, 24 | 1, 1, 1 |
+| Answers changed, alone against batched (128 prompts) | 6 = 4.7% (2.2-9.8) | 0 |
+| Tokens/s, 384 requests, 3 runs | 715-738 | 657-669 |
+| Our engine, same requests: `paged` / invariant | 1356-1437 | 1251-1270 |
+
+This confirms the paper's finding and that vLLM's own fix works. A result here is token ids plus the chosen tokens' log-probabilities, since vLLM does not return all logits. The speed comparison is close to a worst case for vLLM (0.5B model, 4 GB card, no CUDA graphs, 12,288 KV tokens in invariant mode) and must not be quoted as "faster than vLLM".
+
 ## 5. Architecture
 
 ```
@@ -216,13 +232,13 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 **Paging model, written before measuring:** `added TTFT = misses ahead of the request x 17.6 MB / measured bandwidth`. Two possible knees: (a) distinct active adapters exceed 28 slots, (b) loading time per step exceeds compute time per step.
 > **Risk:** at 3.5 ms per load, one miss may be small next to a decode step (guess: 15-30 ms). The honest result may be "paging barely hurts p99 until the pool thrashes". That is still a result. We don't tune the setup to manufacture a knee.
 
-**vLLM reproduction:** Kaggle T4, version pinned. Default LoRA shrink on main is still atomic, so the effect should reproduce, but whether current vLLM runs well on a T4 is unchecked. vLLM's invariant mode on the 3050 is tried last and reported "not measured" if it won't fit.
+**vLLM reproduction (done on the 3050, not on Kaggle):** the effect shows on this laptop, and the T4 (compute capability 7.5) is below the 8.0 that vLLM's invariant mode requires. Results under "Night 11 measurements".
 
 ## 8. verify.py
 
 Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss, paging, the PEFT baseline, the paging model, divergence, invariance and its cost. Pending checks print PENDING and never count as passes.
 
-Thirteen tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
+Fourteen tampering tests pass now, including changing a trace *and* fixing its hash. Eleven engine bugs are injected into copies of the source by `scripts/break_engine.py`; `verify.py` checks that every one was caught and that the clean copy passed while preempting and evicting.
 
 ## 9. Schedule and gates
 
@@ -238,7 +254,7 @@ Thirteen tampering tests pass now, including changing a trace *and* fixing its h
 | 8 (done) | divergence study | X% with an interval |
 | 9 (done) | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
 | 10 (done) | invariant attention, I1-I5, cost | 0 of N, and Y% |
-| 11 | injected bugs, vLLM on Kaggle | every bug caught |
+| 11 (done) | injected bugs, vLLM on the 3050 | every bug caught |
 | 12 | README, plots | ready to show |
 
 **Cut lines:** nights 9-10 slip: ship invariance for the LoRA path only, and say that it does *not* give invariant outputs, since arXiv 2611.10334 shows LoRA-only is not enough. Night 6 slips: 64 adapters, smaller pool.
