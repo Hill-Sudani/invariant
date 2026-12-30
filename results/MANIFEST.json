@@ -17,6 +17,8 @@
  "results/load/rate4.jsonl": "a8a6745f079cfd79fe595a140a9d5098676401ce1be533e91d131ced9a9ae1e8",
  "results/load/rate4_tight.jsonl": "85612f292b200e110074bea4885abb6431c7af8138731688ba1170c4887acfac",
  "results/load/rate8.jsonl": "242a2cc02a7575d8344782cc3e301fae855fed3c940eb7f97d2438f3c2db2dac",
+ "results/pcie/calibration.jsonl": "115aaa0bab7fe5751ebda12b93397c7b59dff5bb709f14a5b20c59cdaaae9c35",
+ "results/pcie/prediction.json": "8359fdb21369905cc345f9e2c84fbf8ecc0bb469d26a52c8e43f903f3860e728",
  "results/probes/gemm_invariance.json": "cdfa0aaeb55507d00eed20ba64464ecb89f7df8ad658a22a868ca0e2c52dbd27",
  "results/probes/hash_classes.json": "d49048524bb459ee0aa5dc1fcfcfabc218f49aafc9ef340654021333e9462b99",
  "results/probes/pinned.json": "a5672b258863b8b62f902daaf37c04fe1f1421dab9d850cbd2e9010aa126478c",
