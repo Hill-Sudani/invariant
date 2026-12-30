@@ -28,37 +28,49 @@ class Config:
 
 
 @dataclass
+class Group:
+    """Requests whose attention runs together, padded to a common size."""
+    read: torch.Tensor        # [B, L]        physical slots holding each request's K and V, padded
+    qmap: torch.Tensor        # [B, Q]        flat index of each request's query tokens, padded
+    mask: torch.Tensor        # [B, 1, Q, L]  True = may attend
+    src: torch.Tensor         # [t]           real (not padding) positions in the [B * Q] output
+    dst: torch.Tensor         # [t]           the flat token each of them belongs to
+
+
+@dataclass
 class Batch:
     """Index tensors for one step, built once on the CPU and shared by all layers."""
-    tokens: torch.Tensor      # [T]     token ids, requests back to back
-    pos: torch.Tensor         # [T]     position of each token inside its own request
-    write: torch.Tensor       # [T]     physical slot where this token's K and V go
-    read: torch.Tensor        # [B, L]  physical slots holding each request's K and V, padded
-    qmap: torch.Tensor        # [B, Q]  flat index of each request's query tokens, padded
-    mask: torch.Tensor        # [B, 1, Q, L]  True = may attend
-    flat: torch.Tensor        # [T]     where each flat token sits in the padded [B * Q] layout
-    last: torch.Tensor        # [B]     flat index of each request's last token
+    tokens: torch.Tensor      # [T]  token ids, requests back to back
+    pos: torch.Tensor         # [T]  position of each token inside its own request
+    write: torch.Tensor       # [T]  physical slot where this token's K and V go
+    last: torch.Tensor        # [B]  flat index of each request's last token
+    groups: list
 
 
-def build_batch(mgr: BlockManager, work: list, device) -> Batch:
+def build_batch(mgr: BlockManager, work: list, device, prefill_group=4) -> Batch:
     """work: [(sid, new_tokens)]. Reserves KV slots, then describes the step."""
-    toks, pos, write, lens, starts = [], [], [], [], []
+    t = lambda x: torch.tensor(x, device=device)
+    toks, pos, write, last, rows = [], [], [], [], []
     for sid, new in work:
         start = mgr.seqs[sid].length if sid in mgr.seqs else 0
-        write += mgr.extend(sid, len(new)); toks += new; pos += range(start, start + len(new))
-        starts.append(start); lens.append(start + len(new))
-    B, L, Q = len(work), max(lens), max(len(n) for _, n in work)
-    read, qmap, flat, last, qpos, off = [], [], [], [], [], 0
-    for b, (sid, new) in enumerate(work):
-        n = len(new)
-        read.append(mgr.slots(sid, 0, lens[b]) + [0] * (L - lens[b]))
-        qmap.append(list(range(off, off + n)) + [off] * (Q - n))
-        qpos.append(list(range(starts[b], starts[b] + n)) + [starts[b]] * (Q - n))   # padding queries: valid row, discarded
-        flat += range(b * Q, b * Q + n); off += n; last.append(off - 1)
-    t = lambda x: torch.tensor(x, device=device)
-    # causal, and key position <= query position < length also hides the padding keys
-    mask = (torch.arange(L, device=device)[None, None, :] <= t(qpos)[:, :, None])[:, None]
-    return Batch(t(toks), t(pos), t(write), t(read), t(qmap), mask, t(flat), t(last))
+        rows.append((sid, start, len(new), len(toks)))
+        write += mgr.extend(sid, len(new)); toks += new; pos += range(start, start + len(new)); last.append(len(toks) - 1)
+    # Decodes (one query) go together. Prompts are grouped by length: padding 60 decodes to a
+    # 600-token prompt would make attention do hundreds of times the useful work.
+    decode = [r for r in rows if r[2] == 1]; prefill = sorted((r for r in rows if r[2] > 1), key=lambda r: r[2])
+    groups = []
+    for g in ([decode] if decode else []) + [prefill[i:i + prefill_group] for i in range(0, len(prefill), prefill_group)]:
+        Q, L = max(n for _, _, n, _ in g), max(s + n for _, s, n, _ in g)
+        read, qmap, qpos, src, dst = [], [], [], [], []
+        for b, (sid, s, n, off) in enumerate(g):
+            read.append(mgr.slots(sid, 0, s + n) + [0] * (L - s - n))
+            qmap.append(list(range(off, off + n)) + [off] * (Q - n))
+            qpos.append(list(range(s, s + n)) + [s] * (Q - n))              # padding queries: valid row, discarded
+            src += range(b * Q, b * Q + n); dst += range(off, off + n)
+        # causal, and key position <= query position < length also hides the padding keys
+        mask = (torch.arange(L, device=device)[None, None, :] <= t(qpos)[:, :, None])[:, None]
+        groups.append(Group(t(read), t(qmap), mask, t(src), t(dst)))
+    return Batch(t(toks), t(pos), t(write), t(last), groups)
 
 
 class Model:
@@ -86,10 +98,12 @@ class Model:
         return (x.float() * cos + torch.cat((-b, a), -1).float() * sin).to(self.dtype)
 
     def attention(self, q, l, bt):
-        c = self.cfg
-        k, v = (kv[l][bt.read].transpose(1, 2).repeat_interleave(c.heads // c.kv_heads, 1) for kv in (self.K, self.V))
-        out = F.scaled_dot_product_attention(q[bt.qmap].transpose(1, 2), k, v, attn_mask=bt.mask)
-        return out.transpose(1, 2).reshape(-1, c.hidden)[bt.flat]
+        c, res = self.cfg, torch.empty(len(q), self.cfg.hidden, dtype=self.dtype, device=self.device)
+        for g in bt.groups:
+            k, v = (kv[l][g.read].transpose(1, 2).repeat_interleave(c.heads // c.kv_heads, 1) for kv in (self.K, self.V))
+            out = F.scaled_dot_product_attention(q[g.qmap].transpose(1, 2), k, v, attn_mask=g.mask)
+            res[g.dst] = out.transpose(1, 2).reshape(-1, c.hidden)[g.src]
+        return res
 
     @torch.inference_mode()
     def step(self, work: list, all_logits=False):

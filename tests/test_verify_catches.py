@@ -42,3 +42,10 @@ def test_dropped_slow_request(repo):
 def test_shifted_arrival(repo):
     rel = "results/load/rate8.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[60]); d["arrival"] += 0.5
     L[60] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "not from the seed" in run(repo).stdout
+def test_benchmark_dropped_request(repo):
+    rel = "results/bench/ours_r8.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); del L[60]; p.write_bytes(b"".join(L)); rehash(repo, rel)
+    assert "FAIL    serving_metrics" in run(repo).stdout
+def test_benchmark_easier_load_for_us(repo):
+    """Leaving out the load level where the baseline wins, for one system only."""
+    rel = "results/bench/hf_static_r8.jsonl"; (repo / rel).unlink(); m = repo / "results/MANIFEST.json"; d = json.loads(m.read_text()); del d[rel]; m.write_text(json.dumps(d))
+    assert "same load" in run(repo).stdout

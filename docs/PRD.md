@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-3 done, nights 4-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-4 done, nights 5-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -81,7 +81,20 @@ Kernel timings were also recorded, but in one short run with clocks not held ste
 |---|---|---|
 | Is our engine correct? | fp32: within 0.00018 of Hugging Face, all 64 texts equal. fp16: within 0.24 alone and 0.30 in a batch of 64; every token change was at a near-tie (margin under 0.03) | build on it |
 | Does batching change results in the real model? | alone vs batch of 64: 0 of 4096 logit vectors kept their bits; 7 of 64 texts changed. One fixed batch, 64 prompts, no adapters: a preview, not X% | night 8 does it properly |
-| Which KV block size? | 1 to 128 all took 56-57 ms per step, a difference within noise. Waste: 1.7% at 8, 4.6% at 16, 8.3% at 32, 18.2% at 64 | keep 16 for now |
+| Which KV block size? | 1 to 128 all took 57-58 ms per step, a difference within noise. Waste: 1.7% at 8, 4.6% at 16, 8.3% at 32, 18.2% at 64 | keep 16 for now |
+
+### Night 4 measurements
+
+Same seeded arrivals for both systems, 240 requests per run, base model, standard mode.
+
+| Requests/s | TTFT p50 / p99, ours | TTFT p50 / p99, HF static | TPOT p50, ours / HF | Tokens/s, ours / HF |
+|---|---|---|---|---|
+| 2 | 84 / 155 ms | 2368 / 4820 ms | 42 / 34 ms | 137 / 133 |
+| 4 | 89 / 149 ms | 3745 / 6952 ms | 46 / 37 ms | 261 / 247 |
+| 6 | 107 / 195 ms | 6047 / 15252 ms | 57 / 63 ms | 374 / 298 |
+| 8 | 147 / 299 ms | 9860 / 21020 ms | 87 / 76 ms | 451 / 312 |
+
+Hugging Face static batching has the better time per token at 2, 4 and 8 requests/s, because nothing interrupts a batch once it starts. Ours is timed over HTTP from a separate process; the baseline has no HTTP cost.
 
 ## 5. Architecture
 
@@ -125,6 +138,8 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 | D12 | Hash logits, not text | text can match by luck while logits differ | compare strings |
 | D13 | Raw traces plus SHA-256 manifest; claims in `claims.json` | a claim that doesn't match its trace fails `verify.py` | numbers typed into the README |
 | D14 | Hard cap on GPU memory | your QLoRA project showed Windows silently paging VRAM to RAM, a 41x slowdown. A real out-of-memory error is better | trusting the driver |
+| D15 | One engine thread owns the GPU; asyncio handles clients; queues between them | a slow client can't stall a step, and GPU state needs no locks | locks around a shared engine |
+| D16 | Standard-mode attention runs decodes and prompts in separate groups | padding every decode to the longest prompt made a step with a 500-token prompt take 333 ms at 64 running requests; grouped it takes 104 ms. Slightly slower with one request running | one padded rectangle |
 
 ## 7. Experiments
 
@@ -141,9 +156,9 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 
 ## 8. verify.py
 
-Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, and `--live` (re-runs reference prompts and compares bits). Pending: adapters vs merged weights, invariance, serving metrics, paging model. Pending checks print PENDING and never count as passes.
+Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). Pending: adapters vs merged weights, invariance, PEFT baseline, paging model. Pending checks print PENDING and never count as passes.
 
-Six tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
+Ten tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
 
 ## 9. Schedule and gates
 
@@ -152,7 +167,7 @@ Six tampering tests pass now, including changing a trace *and* fixing its hash. 
 | 1 (done) | environment, references, trace format, verify skeleton, kernel go/no-go | all of section 4 |
 | 2 (done) | own model code, paged KV | logits within tolerance of fp32; tokens match except at near-ties |
 | 3 (done) | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
-| 4 | API, metrics, HF baseline | first latency vs throughput curve |
+| 4 (done) | API, metrics, HF baseline | first latency vs throughput curve |
 | 5 | mixed-adapter LoRA | matches merged fp32 weights |
 | 6 | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
 | 7 | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |

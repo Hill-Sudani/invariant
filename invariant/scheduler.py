@@ -51,6 +51,16 @@ class Scheduler:
         if r.rid in self.mgr.seqs: self.mgr.release(r.rid)
         self.running.remove(r); self.waiting.appendleft(r); r.preempted += 1; self.preemptions += 1
 
+    def abort(self, rid) -> bool:
+        """The client went away: free its memory now instead of finishing an answer nobody reads."""
+        for q in (self.waiting, self.running):
+            for r in q:
+                if r.rid == rid:
+                    q.remove(r); r.finish_reason = "abort"
+                    if rid in self.mgr.seqs: self.mgr.release(rid)
+                    return True
+        return False
+
     def plan(self) -> list:
         """-> [(request, n_tokens)] whose blocks are guaranteed to be available."""
         budget, work, taken, preempted = self.max_tokens, [], 0, False

@@ -263,7 +263,7 @@ fp32 is the sharp test. Rounding noise is tiny there, so a real bug would stand 
 
 **A first look at the problem.** The same 64 prompts, alone and then in one batch: **0 of 4096 logit vectors had the same bits, and 7 of 64 answers changed.** Both versions are "correct" within tolerance. That is why correct and invariant need separate tests. This is a preview; night 8 measures it properly.
 
-**A result that wasn't exciting.** I expected block size to affect speed. It didn't: 56-57 ms per step for every size. Our standard attention first copies each request's blocks into one tidy tensor, so the layout stops mattering. Only waste changed (4.6% at 16, 18.2% at 64). We keep 16 for now and test again when the new attention kernel reads blocks directly.
+**A result that wasn't exciting.** I expected block size to affect speed. It didn't: 57-58 ms per step for every size. Our standard attention first copies each request's blocks into one tidy tensor, so the layout stops mattering. Only waste changed (4.6% at 16, 18.2% at 64). We keep 16 for now and test again when the new attention kernel reads blocks directly.
 
 ### What went wrong
 My checking script kept every logit in memory, reached 7.5 GB, and Linux killed it. That left WSL's virtual machine crashing until it was fully restarted. The fix was to compare one step at a time and keep only the summary. `verify.py` refused the half-finished results, which is its job.
@@ -337,15 +337,15 @@ The **newest** request is pushed out: its KV is deleted, its generated words are
 
 | Requests per second | TTFT p50 | TTFT p99 | TPOT p50 | Tokens per second |
 |---|---|---|---|---|
-| 1 | 63 ms | 144 ms | 40 ms | 80 |
-| 2 | 64 ms | 143 ms | 40 ms | 151 |
-| 4 | 76 ms | 190 ms | 47 ms | 283 |
-| 8 | 180 ms | 1373 ms | 103 ms | 416 |
-| 4, small KV cache | 1276 ms | 3793 ms | 44 ms | 257 |
+| 4 | 68 ms | 122 ms | 42 ms | 282 |
+| 8 | 122 ms | 238 ms | 76 ms | 451 |
+| 4, small KV cache | 484 ms | 2977 ms | 41 ms | 271 |
+
+These were measured again after the attention fix in step 8.
 
 - **TTFT** = time to first token, how long you stare at a blank screen. **TPOT** = time per token after that.
 - **p50** is the typical request; **p99** is close to the worst. With 120 requests, p99 is the second slowest, so treat it as rough.
-- At 8 per second it hits the 64-request limit and a queue forms. p99 jumps long before p50 looks bad. That is why people watch p99.
+- Look at the small-cache row: a typical request waits 0.5 s, but an unlucky one waits 3 s. That is why people watch p99.
 - The small-cache run preempted only once. The admission rule makes requests **wait** instead of letting them in and throwing them out.
 
 ### Choices
@@ -373,6 +373,93 @@ A **fake model** stores token ids in the KV slots and predicts from what it read
 
 ---
 
+## Step 8: The streaming API and the first baseline
+
+### What was done and why
+The engine was only a Python object. Now it is a web server that speaks the same format as OpenAI's API and sends each word as soon as it exists. Then I gave the same traffic to Hugging Face with static batching, so our numbers have something to stand next to.
+
+### The core idea: two threads and queues
+```
+many clients <--> [ asyncio thread ]  --inbox-->  [ engine thread ] <--> GPU
+                    slow networks     <--tokens--   one step at a time
+                                     (one queue per request)
+```
+
+A slow client must never make the GPU wait. So one thread talks to the network, another is the only one that touches the GPU, and they pass messages through queues.
+
+**Analogy:** a restaurant. Waiters talk to guests, one cook works the stove, and order slips go through the hatch. A guest who reads the menu slowly doesn't stop the cook.
+
+Tokens travel as **server-sent events (SSE)**: one long HTTP response, with a line starting `data: ` for each token.
+
+### Three details that are easy to get wrong
+- **Half a character.** An emoji can take several tokens. The server holds the text back until the character is complete.
+- **A client that leaves.** Its request is cancelled and its KV blocks are freed.
+- **A crashed engine.** Clients get an error at once instead of waiting forever.
+
+### What went wrong: one long prompt slowed everyone
+The first benchmark had a p99 TTFT of **6.8 seconds** at 8 requests per second. The cause was padding. Attention ran on one rectangle, as wide as the largest number of new tokens any request had that step:
+
+```
+Before: 60 decodes + one 500-token prompt     After: two rectangles
+decode  [x.................................]   decode  [x]
+decode  [x.................................]   decode  [x]
+prompt  [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]   prompt  [xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+         x = useful, . = wasted
+```
+
+Now decodes run together, and prompts run in groups of up to four of similar length.
+
+| Requests already running | Step with a 500-token prompt, before | After |
+|---|---|---|
+| 1 | 60 ms | 68 ms |
+| 8 | 88 ms | 63 ms |
+| 32 | 198 ms | 89 ms |
+| 64 | 333 ms | 104 ms |
+
+It costs a little when only one request is running, because there are more GPU calls. This table and the 6.8 seconds come from a quick profile and an older version of the code, so `verify.py` does not check them. Everything in the next table is checked.
+
+### Results (240 requests per run, base model, standard mode)
+
+| Requests per second | System | TTFT p50 | TTFT p99 | TPOT p50 | Tokens per second |
+|---|---|---|---|---|---|
+| 2 | ours | 84 ms | 155 ms | 42 ms | 137 |
+| 2 | Hugging Face | 2368 ms | 4820 ms | 34 ms | 133 |
+| 4 | ours | 89 ms | 149 ms | 46 ms | 261 |
+| 4 | Hugging Face | 3745 ms | 6952 ms | 37 ms | 247 |
+| 6 | ours | 107 ms | 195 ms | 57 ms | 374 |
+| 6 | Hugging Face | 6047 ms | 15252 ms | 63 ms | 298 |
+| 8 | ours | 147 ms | 299 ms | 87 ms | 451 |
+| 8 | Hugging Face | 9860 ms | 21020 ms | 76 ms | 312 |
+
+- **Where we win:** TTFT, by a lot. In static batching a new request waits for the whole current batch to finish.
+- **Where Hugging Face wins:** time per token (TPOT) at 2, 4 and 8 per second. Nobody interrupts its batch once it has started. Ours pauses briefly to read new prompts.
+- **At low load the tokens per second are about equal,** because both keep up. Throughput only separates systems once they are busy.
+- The baseline has an advantage: it pays no network cost, while ours is timed from a separate client process.
+- Each run is one random schedule. With 240 requests, p99 rests on the slowest two or three.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Only one thread touches the GPU | no locks around GPU state, so no races there | locks around the engine |
+| Time measured in the client | includes everything a user would feel | the server's own timings, which leave out the network |
+| Static batching takes whoever is waiting, up to 64 | a fair, simple baseline | waiting for a full batch, which would make it look worse |
+| Greedy only; other temperatures are refused | an honest error beats silently ignoring a setting | accepting it and doing nothing |
+| Listens on 127.0.0.1 only | there is no login, so it must not be reachable from the network | listening on every address |
+
+### Read, in this order
+1. `invariant/server.py`: `EngineThread._run()`, then `serve()`.
+2. `invariant/model.py`: `build_batch()`, for the grouping.
+3. `scripts/bench.py`: `http_run()` is our client, `HF.run()` is the baseline.
+
+### Interview questions
+1. **Why a separate engine thread?** A GPU step takes tens of milliseconds. On the network thread it would freeze every client's stream.
+2. **Why SSE and not WebSockets?** Tokens go one way only. SSE is plain HTTP, and OpenAI clients already expect it.
+3. **Why is static batching's TTFT so bad?** A new request waits for the longest answer in the current batch, then for its own turn.
+4. **When would you choose static batching?** Offline jobs, where nobody is waiting for the first word.
+5. **How did you find the p99 problem?** p50 looked fine and p99 didn't. I timed a decode step with and without a long prompt, and the gap grew with the number of running requests. That pointed to padding.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -381,4 +468,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 8, the streaming API and the Hugging Face baseline.**
+**Next: step 9, many LoRA adapters in one batch.**

@@ -61,7 +61,10 @@ def main():
                                      ("fp16_batch64", torch.float16, 5000, [rows])):
         m = Model(M, blocks, dtype=dt); fragment(m); worst = 0
         for g in groups:
-            forced, _ = run(m, g, True, ref); _, greedy = run(m, g, False)
+            forced, picks = run(m, g, True, ref)
+            # Fed the reference tokens and agreeing at every step, a free run would be the same run. Only a request
+            # that disagreed somewhere (or shares a batch with one) needs the second, free-running pass.
+            greedy = picks if all(picks[r["id"]] == r["tokens"] for r in g) else run(m, g, False)[1]
             for r in g:
                 i, want = r["id"], r["tokens"]; f = forced[i]
                 div = next((t for t in range(64) if greedy[i][t] != want[t]), None)

@@ -1,3 +1,4 @@
+* text=auto eol=lf
 # Traces are hashed byte for byte, so git must never rewrite their line endings.
 *.jsonl -text
 *.json -text

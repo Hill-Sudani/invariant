@@ -52,8 +52,11 @@ def planted(monkeypatch, name):
         b = real(mgr, work, dev)
         if name == "kv slot off by one": b.write = (b.write + 1) % (mgr.num_blocks * mgr.block_size)
         if name == "position off by one": b.pos = b.pos + (b.pos >= 16).long()
-        if name == "mask lets one future token in": b.mask = torch.cat([b.mask[..., :1], b.mask[..., :-1]], -1)
-        if name == "wrong block-table entry" and b.read.shape[1] > 32: b.read[:, 16:32] = b.read[:, :16].clone()
+        if name == "mask lets one future token in": 
+            for g in b.groups: g.mask = torch.cat([g.mask[..., :1], g.mask[..., :-1]], -1)
+        if name == "wrong block-table entry":
+            for g in b.groups:
+                if g.read.shape[1] > 32: g.read[:, 16:32] = g.read[:, :16].clone()
         return b
     monkeypatch.setattr(im, "build_batch", bad)
 

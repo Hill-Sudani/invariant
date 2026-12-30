@@ -5,7 +5,7 @@ from invariant.load import drive, poisson_requests
 from invariant.model import Model
 from invariant.scheduler import Engine
 from scripts.check_engine import M
-SETTINGS = {"rate1": (1, 4000), "rate2": (2, 4000), "rate4": (4, 4000), "rate8": (8, 4000), "rate4_tight": (4, 160)}
+SETTINGS = {"rate4": (4, 4000), "rate8": (8, 4000), "rate4_tight": (4, 160)}     # other rates: scripts/bench.py
 N, SEED, KW = 120, 7, {"max_running": 64, "max_tokens": 1024}
 
 
@@ -30,7 +30,7 @@ def main():
     for _ in range(30): m.step([(-1, [1] * 8)])      # warm up clocks and allocator
     m.mgr.release(-1)
     for name, (rate, blocks) in SETTINGS.items():
-        if len(sys.argv) < 2 or name in sys.argv[1:]: one(m, name, rate, blocks, prompts); time.sleep(20)
+        if len(sys.argv) < 2 or name in sys.argv[1:]: one(m, name, rate, blocks, prompts); time.sleep(10)
 
 
 if __name__ == "__main__": main()

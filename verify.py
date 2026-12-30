@@ -119,21 +119,34 @@ def invariance():
     raise Pending
 
 
+def _requests(k, h, reqs):
+    """The arrival schedule must be exactly what the seed gives, so no slow request was dropped or moved."""
+    c = h["config"]; need([r["rid"] for r in reqs] == list(range(c["n"])), f"{k}: requests missing")
+    for r, w in zip(reqs, poisson_requests(_prompts(), c["rate"], c["n"], c["seed"])):
+        need((r["arrival"], r["prompt"], r["max_new"]) == (w.arrival, len(w.prompt), w.max_new), f"{k}: request {r['rid']} is not from the seed")
+        need(len(r["tokens"]) == len(r["times"]) == r["max_new"], f"{k}: request {r['rid']} lost or repeated tokens")
+        need(r["times"] == sorted(r["times"]) and r["times"][0] > r["arrival"], f"{k}: request {r['rid']} has impossible times")
+
+
 def _load_runs():
     out = {}
     for p in sorted((R / "load").glob("*.jsonl")):
-        h, rows = trace.load(p, timed=True); c, tail = h["config"], rows[-1]; reqs = rows[:-1]; k = p.stem
-        need([r["rid"] for r in reqs] == list(range(c["n"])), f"{k}: requests missing")
-        # the arrival schedule must be exactly what the seed gives, so no slow request was dropped or moved
-        want = poisson_requests(_prompts(), c["rate"], c["n"], c["seed"])
-        for r, w in zip(reqs, want):
-            need((r["arrival"], r["prompt"], r["max_new"]) == (w.arrival, len(w.prompt), w.max_new), f"{k}: request {r['rid']} is not from the seed")
-            need(len(r["tokens"]) == len(r["times"]) == r["max_new"], f"{k}: request {r['rid']} lost or repeated tokens")
-            need(r["times"] == sorted(r["times"]) and r["times"][0] > r["arrival"], f"{k}: request {r['rid']} has impossible times")
-        need(tail["free_at_end"] == c["blocks"], f"{k}: KV blocks leaked")
+        h, rows = trace.load(p, timed=True); tail, reqs, k = rows[-1], rows[:-1], p.stem; _requests(k, h, reqs)
+        need(tail["free_at_end"] == h["config"]["blocks"], f"{k}: KV blocks leaked")
         need(tail["preemptions"] == sum(r["preempted"] for r in reqs), f"{k}: preemption counts disagree")
         out[k] = summarize(reqs) | {"preemptions": tail["preemptions"]}
     return out
+
+
+def _bench():
+    out, load = {}, {}
+    for p in sorted((R / "bench").glob("*.jsonl")):
+        h, rows = trace.load(p, timed=True); c, tail, reqs, k = h["config"], rows[-1], rows[:-1], p.stem; _requests(k, h, reqs)
+        need(k == f"{c['system']}_r{c['rate']}", f"{k}: file name does not match its config")
+        if c["system"] == "ours": need(tail["server_metrics"]["invariant_kv_blocks_free"] == c["blocks"], f"{k}: KV blocks leaked")
+        else: need(sum(tail["batches"]) == c["n"] and max(tail["batches"]) <= c["max_batch"], f"{k}: batches do not add up")
+        load.setdefault(c["system"], set()).add((c["rate"], c["n"], c["seed"])); out[k] = summarize(reqs)
+    need(len({frozenset(v) for v in load.values()}) <= 1, "systems were not given the same load"); return out
 
 
 def _prompts(): return trace.load(R / "reference/fp32.jsonl")[1]
@@ -148,7 +161,14 @@ def load_runs():
 
 @check
 def serving_metrics():
-    """HTTP server vs baselines: TTFT, TPOT, p50, p99, throughput from request traces (nights 4-7)"""
+    """HTTP server vs Hugging Face static batching: same seeded load, no swapping, metrics recomputed from request traces"""
+    got, c = _bench(), json.loads(CLAIMS.read_text()).get("bench"); need(got, "no benchmark traces"); need(got == c, "claims differ from traces")
+    return ", ".join(f"{k} TTFT p50 {v['ttft_p50']:.0f} ms" for k, v in got.items() if k.endswith("_r4"))
+
+
+@check
+def peft_baseline():
+    """PEFT adapter swapping vs our adapter pool (night 7)"""
     raise Pending
 
 

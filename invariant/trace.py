@@ -49,11 +49,16 @@ def swapped(header, footer) -> bool:
     return a != b
 
 
+def code_sha() -> str:
+    """Hash of the engine source, so every trace says exactly which code produced it."""
+    return hashlib.sha256(b"".join(p.read_bytes() for p in sorted((ROOT / "invariant").rglob("*.py")))).hexdigest()[:16]
+
+
 def environment() -> dict:
     import torch, transformers
     return {"torch": torch.__version__, "cuda": torch.version.cuda, "transformers": transformers.__version__,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
-            "platform": platform.platform(), "gpu_state": gpu_state(), "swap_pages": swap_pages()}
+            "platform": platform.platform(), "gpu_state": gpu_state(), "swap_pages": swap_pages(), "code": code_sha()}
 
 
 class Trace:
