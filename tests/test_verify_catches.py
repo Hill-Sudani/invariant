@@ -49,3 +49,6 @@ def test_benchmark_easier_load_for_us(repo):
     """Leaving out the load level where the baseline wins, for one system only."""
     rel = "results/bench/hf_static_r8.jsonl"; (repo / rel).unlink(); m = repo / "results/MANIFEST.json"; d = json.loads(m.read_text()); del d[rel]; m.write_text(json.dumps(d))
     assert "same load" in run(repo).stdout
+def test_adapter_error_over_the_limit(repo):
+    rel = "results/engine/adapters.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[60]); assert d["config"] == "fp32_alone"
+    d["max_abs"] = 0.02; L[60] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "FAIL    adapters_vs_merged" in run(repo).stdout

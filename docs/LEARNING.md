@@ -460,6 +460,91 @@ It costs a little when only one request is running, because there are more GPU c
 
 ---
 
+## Step 9: Many adapters in one batch
+
+### What was done and why
+A **LoRA adapter** is a small add-on that teaches the model one task. Until now the engine ran only the base model. Now each request in a batch can use a different adapter, or none.
+
+### The core idea
+Full fine-tuning would give every task its own copy of the big weight table `W`. LoRA keeps one shared `W` and adds a small detour:
+
+```
+             +--> W (big, shared) -------------------+
+x (896) -----|                                       (+)--> y
+             +--> A: 896 -> 16 --> B: 16 -> 896 --> x scale
+                  "shrink"         "expand"
+                  small, different for each request
+```
+
+16 is the **rank**. One adapter covers 7 weight tables in each of 24 layers: 8.8 million numbers, 17.6 MB. A full copy of the model is about 1 GB.
+
+**Analogy:** one textbook for the whole class, and each student brings their own page of notes.
+
+### Why this needs care in a batch
+`W` is the same for everyone, so one large multiplication serves the whole batch. `A` and `B` differ per request. A simple loop over requests launches a crowd of tiny GPU jobs, and launching costs more than computing.
+
+So decodes get **lanes**: one group of rows for each adapter in use, padded to the same height and multiplied in one call.
+
+```
+adapter 2: [row a] [row d]
+adapter 0: [row b] [  .  ]      <- padding
+adapter 1: [row e] [  .  ]
+```
+
+Prompts are different: all their tokens share one adapter, so each prompt gets its own pair of multiplications.
+
+I timed three layouts with 64 requests and 28 adapters:
+
+| Layout | Time per step |
+|---|---|
+| Lanes for the adapters in use | 117 ms |
+| Copy A and B for every row | 176 ms |
+| Lanes for all 28 slots, used or not | 177 ms |
+
+**The weak spot:** without adapters the same step takes 49 ms. So adapters more than double it, probably because of the many small GPU calls. This must improve before we measure what invariance costs. If the ordinary mode is slow, invariant mode looks cheaper than it is. These timings are a quick profile, not checked by `verify.py`.
+
+### How do we know it's right?
+There are two ways to compute the same thing:
+
+```
+ours:        W x  +  scale * B (A x)       adapter kept separate
+answer key: (W + scale * B A) x            adapter merged into the weights
+```
+
+The answer key was made by PEFT, a well-known library, so none of our code is in it. The test: 36 requests, 8 adapters plus the base model, all in one batch.
+
+| Run | Biggest logit difference | Limit | Same top token |
+|---|---|---|---|
+| fp32, one at a time | 0.00008 | 0.01 | 1152 of 1152 |
+| fp32, all mixed together | 0.00016 | 0.01 | 1152 of 1152 |
+| fp16, all mixed together | 0.16 | 0.5 | 1150 of 1152 |
+
+The adapters changed 28 of 32 answers. That matters: if they changed nothing, this test would pass even with the adapters ignored.
+
+**These 8 adapters are synthetic:** random numbers of the right size and shape. They prove the arithmetic, not that any task is done well. Trained ones come next.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| One adapter = one flat row of GPU memory | loading it is a single copy, which matters when paging | 336 separate tensors |
+| Every slot is the same size | any adapter fits any slot, no gaps | packing by size |
+| Refuse files we don't fully support | a half-understood adapter gives wrong answers silently | load what we recognise and skip the rest |
+| Slot number differs from adapter number in tests | mixing the two up would otherwise go unnoticed | adapter 3 in slot 3 |
+
+### Read, in this order
+1. `invariant/lora.py`: `LoraBatch.add()` first, it is the formula. Then `LoraBatch.__init__()`, then `read_adapter()`.
+2. `scripts/check_adapters.py`: `reference()` and `compare()`.
+3. `tests/test_lora_gpu.py`: `test_planted_bug_is_caught()` has four deliberate bugs.
+
+### Interview questions
+1. **What is LoRA?** A low-rank correction to a frozen weight table: `W x + scale * B(A x)`. You train and store only A and B.
+2. **Why not merge the adapter into the weights?** For one adapter, do. For hundreds, each merged copy is about 1 GB, and requests with different weights can't share a batch.
+3. **Why is multi-adapter batching hard?** The big multiplication is shared, but the small ones differ per request. Done simply, launching GPU calls dominates.
+4. **How did you test it?** Against weights merged by PEFT in fp32, with all adapters mixed in one batch, plus planted bugs such as using a neighbour's adapter.
+5. **Where does LoRA threaten invariance?** In the shrink. Fast versions add partial sums in whatever order they finish. Night 9 fixes the order.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -468,4 +553,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 9, many LoRA adapters in one batch.**
+**Next: step 10, trained adapters and paging them in and out of the GPU.**

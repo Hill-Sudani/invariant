@@ -107,9 +107,31 @@ def night2_numbers():
     p = got["preview"]; return f"alone vs batch of 64: {p['logits_same_bits']}/{p['logits']} logits same bits, {p['texts_changed']}/{p['texts']} texts changed"
 
 
+def _adapters():
+    h, rows = trace.load(R / "engine/adapters.jsonl"); c, ref = h["config"], {r["id"]: r for r in rows if r["config"] == "reference"}; out = {}
+    need(len(ref) == 36 and len({r["adapter"] for r in ref.values()}) == 9, "expected 36 requests over 8 adapters and the base model")
+    for name, cap in (("fp32_alone", "fp32_max_abs"), ("fp32_mixed", "fp32_max_abs"), ("fp16_mixed", "fp16_max_abs")):
+        s = [r for r in rows if r["config"] == name]; need(sorted(r["id"] for r in s) == sorted(ref), f"{name}: requests missing")
+        for r in s:
+            need(r["max_abs"] <= c["limits"][cap], f"{name} request {r['id']}: max |d| {r['max_abs']:.4f} over the limit")
+            need(r["agree"] + len(r["margins_where_different"]) == c["new_tokens"], f"{name} request {r['id']}: tokens do not add up")
+            need(max(r["margins_where_different"], default=0) <= c["limits"]["near_tie_margin"], f"{name} request {r['id']}: token changed away from a near-tie")
+        out[name] = {"max_abs": round(max(r["max_abs"] for r in s), 5), "agree": sum(r["agree"] for r in s), "positions": len(s) * c["new_tokens"]}
+    s = [r for r in ref.values() if r["adapter"]]; out["texts_changed_by_adapter"] = [sum(r["changed_vs_base"] for r in s), len(s)]
+    return out
+
+
 @check
 def adapters_vs_merged():
-    """real adapters match a merged-weight fp32 reference (night 6)"""
+    """a batch mixing 8 synthetic adapters and the base model matches weights merged by PEFT in fp32"""
+    got, c = _adapters(), json.loads(CLAIMS.read_text()).get("adapters"); need(got == c, f"claimed {c}, recomputed {got}")
+    need(got["texts_changed_by_adapter"][0] > 0, "the adapters changed nothing, so this check proves nothing")
+    return "max|d|: " + ", ".join(f"{k} {v['max_abs']:.2g}" for k, v in got.items() if "_" in k and isinstance(v, dict))
+
+
+@check
+def real_adapters_vs_merged():
+    """the same for the trained adapters (night 6)"""
     raise Pending
 
 
@@ -201,7 +223,7 @@ def main(argv):
         try: s, d = "PASS", f()
         except Pending: s, d = "PENDING", "no data yet"
         except Exception as e: s, d, fails = "FAIL", f"{type(e).__name__}: {e}", fails + 1
-        print(f"{s:8s}{f.__name__:20s}{d}\n        {f.__doc__}")
+        print(f"{s:8s}{f.__name__:25s}{d}\n        {f.__doc__}")
     print("RESULT:", "FAIL" if fails else "OK (pending checks are not passes)"); return bool(fails)
 
 

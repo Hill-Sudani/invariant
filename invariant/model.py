@@ -9,6 +9,7 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 from invariant.kv import BlockManager
+from invariant.lora import LoraBatch, Slots
 
 
 @dataclass
@@ -74,7 +75,7 @@ def build_batch(mgr: BlockManager, work: list, device, prefill_group=4) -> Batch
 
 
 class Model:
-    def __init__(self, path, num_blocks, block_size=16, dtype=torch.float16, device="cuda"):
+    def __init__(self, path, num_blocks, block_size=16, dtype=torch.float16, device="cuda", adapter_slots=0, rank=16):
         self.cfg = c = Config.load(path); self.dtype, self.device = dtype, device
         self.w = {}
         with safe_open(f"{path}/model.safetensors", "pt") as f:
@@ -82,6 +83,7 @@ class Model:
         self.mgr = BlockManager(num_blocks, block_size)
         shape = (c.layers, num_blocks * block_size, c.kv_heads, c.head_dim)
         self.K, self.V = (torch.zeros(shape, dtype=dtype, device=device) for _ in range(2))
+        self.slots = Slots(c, adapter_slots, rank, dtype, device) if adapter_slots else None
         inv = 1.0 / c.theta ** (torch.arange(0, c.head_dim, 2, dtype=torch.float32) / c.head_dim)
         ang = torch.outer(torch.arange(c.max_len, dtype=torch.float32), inv).repeat(1, 2)
         self.cos, self.sin = ang.cos().to(device), ang.sin().to(device)
@@ -90,8 +92,9 @@ class Model:
         x = x.float()       # squares overflow fp16 above 255, so normalise in fp32
         return (x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.cfg.eps) * w.float()).to(self.dtype)
 
-    def linear(self, x, name):
-        return F.linear(x, self.w[name + ".weight"], self.w.get(name + ".bias"))
+    def linear(self, x, name, lora=None):
+        y = F.linear(x, self.w[name + ".weight"], self.w.get(name + ".bias"))
+        return lora.add(y, x, name) if lora else y
 
     def rope(self, x, pos):                       # x: [T, heads, head_dim]
         a, b = x.chunk(2, -1); cos, sin = self.cos[pos][:, None], self.sin[pos][:, None]
@@ -106,20 +109,22 @@ class Model:
         return res
 
     @torch.inference_mode()
-    def step(self, work: list, all_logits=False):
-        """Run one step. Returns fp32 logits: one row per request, or per token with all_logits."""
+    def step(self, work: list, all_logits=False, slots=None):
+        """Run one step. slots: the adapter slot of each request, None = base model. Returns fp32 logits: one row per request, or per token with all_logits."""
         c, bt = self.cfg, build_batch(self.mgr, work, self.device)
+        lora = LoraBatch(self.slots, [len(n) for _, n in work], slots, self.device) if slots and any(s is not None for s in slots) else None
         T = len(bt.tokens); x = F.embedding(bt.tokens, self.w["embed_tokens.weight"])
         for l in range(c.layers):
             p = f"layers.{l}."
             h = self.norm(x, self.w[p + "input_layernorm.weight"])
-            q = self.linear(h, p + "self_attn.q_proj").view(T, c.heads, c.head_dim)
-            k = self.linear(h, p + "self_attn.k_proj").view(T, c.kv_heads, c.head_dim)
-            v = self.linear(h, p + "self_attn.v_proj").view(T, c.kv_heads, c.head_dim)
+            q = self.linear(h, p + "self_attn.q_proj", lora).view(T, c.heads, c.head_dim)
+            k = self.linear(h, p + "self_attn.k_proj", lora).view(T, c.kv_heads, c.head_dim)
+            v = self.linear(h, p + "self_attn.v_proj", lora).view(T, c.kv_heads, c.head_dim)
             # store new K and V first, then attend over the cache only (PRD D10)
             self.K[l].index_copy_(0, bt.write, self.rope(k, bt.pos)); self.V[l].index_copy_(0, bt.write, v)
-            x = x + self.linear(self.attention(self.rope(q, bt.pos), l, bt), p + "self_attn.o_proj")
+            x = x + self.linear(self.attention(self.rope(q, bt.pos), l, bt), p + "self_attn.o_proj", lora)
             h = self.norm(x, self.w[p + "post_attention_layernorm.weight"])
-            x = x + self.linear(F.silu(self.linear(h, p + "mlp.gate_proj")) * self.linear(h, p + "mlp.up_proj"), p + "mlp.down_proj")
+            up = F.silu(self.linear(h, p + "mlp.gate_proj", lora)) * self.linear(h, p + "mlp.up_proj", lora)
+            x = x + self.linear(up, p + "mlp.down_proj", lora)
         x = self.norm(x if all_logits else x[bt.last], self.w["norm.weight"])
         return F.linear(x, self.w["embed_tokens.weight"]).float()

@@ -2,7 +2,7 @@
 
 A multi-adapter LoRA serving engine for one 4 GB laptop GPU, with a mode where a request's logits are bit-for-bit identical no matter what else is in the batch.
 
-**Status: night 4 of 12.** Working: our own Qwen2.5 forward pass over a paged KV cache, checked against Hugging Face; continuous batching with recompute preemption; an OpenAI-style streaming API, benchmarked against Hugging Face static batching. Not built yet: adapters, invariant mode.
+**Status: night 5 of 12.** Working: our own Qwen2.5 forward pass over a paged KV cache, checked against Hugging Face; continuous batching with recompute preemption; an OpenAI-style streaming API, benchmarked against Hugging Face static batching. Batches that mix LoRA adapters match PEFT-merged weights (synthetic adapters so far). Not built yet: trained adapters, adapter paging, invariant mode.
 
 Read [docs/PRD.md](docs/PRD.md) for the design, the reasons behind it, prior work, and what is and isn't new.
 

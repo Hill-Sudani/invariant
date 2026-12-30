@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-4 done, nights 5-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-5 done, nights 6-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -96,6 +96,12 @@ Same seeded arrivals for both systems, 240 requests per run, base model, standar
 
 Hugging Face static batching has the better time per token at 2, 4 and 8 requests/s, because nothing interrupts a batch once it starts. Ours is timed over HTTP from a separate process; the baseline has no HTTP cost.
 
+### Night 5 measurements
+
+36 requests (8 synthetic adapters and the base model) against weights merged by PEFT in fp32: within 0.00008 one at a time, 0.00016 mixed in one batch (limit 0.01), and 0.16 in fp16 (limit 0.5). The adapters changed 28 of 32 texts, so the check would notice if they were ignored.
+
+> **Open problem:** in a quick profile (not checked by `verify.py`), a 64-request step took 49 ms without adapters and 117 ms with 28. Many small GPU calls are the likely cause. Standard mode must be made fast before night 10, or the cost of invariance (Y%) would look smaller than it is.
+
 ## 5. Architecture
 
 ```
@@ -140,6 +146,8 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 | D14 | Hard cap on GPU memory | your QLoRA project showed Windows silently paging VRAM to RAM, a 41x slowdown. A real out-of-memory error is better | trusting the driver |
 | D15 | One engine thread owns the GPU; asyncio handles clients; queues between them | a slow client can't stall a step, and GPU state needs no locks | locks around a shared engine |
 | D16 | Standard-mode attention runs decodes and prompts in separate groups | padding every decode to the longest prompt made a step with a 500-token prompt take 333 ms at 64 running requests; grouped it takes 104 ms. Slightly slower with one request running | one padded rectangle |
+| D17 | Standard-mode LoRA: decodes in one padded lane per active adapter, prompts one by one | fastest of three layouts in a quick profile: 117 ms per step against 176 (copy A and B per row) and 177 (lanes for all 28 slots) | the other two |
+| D18 | Refuse adapters with DoRA, rsLoRA, trained biases, per-layer ranks or another rank | loading them partly would give wrong answers silently | best effort |
 
 ## 7. Experiments
 
@@ -156,9 +164,9 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 
 ## 8. verify.py
 
-Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). Pending: adapters vs merged weights, invariance, PEFT baseline, paging model. Pending checks print PENDING and never count as passes.
+Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers synthetic adapters vs merged weights. Pending: trained adapters vs merged weights, invariance, PEFT baseline, paging model. Pending checks print PENDING and never count as passes.
 
-Ten tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
+Eleven tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
 
 ## 9. Schedule and gates
 
@@ -168,7 +176,7 @@ Ten tampering tests pass now, including changing a trace *and* fixing its hash. 
 | 2 (done) | own model code, paged KV | logits within tolerance of fp32; tokens match except at near-ties |
 | 3 (done) | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
 | 4 (done) | API, metrics, HF baseline | first latency vs throughput curve |
-| 5 | mixed-adapter LoRA | matches merged fp32 weights |
+| 5 (done) | mixed-adapter LoRA | matches merged fp32 weights |
 | 6 | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
 | 7 | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |
 | 8 | divergence study | X% with an interval |

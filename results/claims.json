@@ -147,5 +147,26 @@
    "tpot_p99": 121.4,
    "tok_s": 450.9
   }
+ },
+ "adapters": {
+  "fp32_alone": {
+   "max_abs": 8e-05,
+   "agree": 1152,
+   "positions": 1152
+  },
+  "fp32_mixed": {
+   "max_abs": 0.00016,
+   "agree": 1152,
+   "positions": 1152
+  },
+  "fp16_mixed": {
+   "max_abs": 0.16336,
+   "agree": 1150,
+   "positions": 1152
+  },
+  "texts_changed_by_adapter": [
+   28,
+   32
+  ]
  }
 }
