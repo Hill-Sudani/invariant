@@ -82,3 +82,16 @@ def test_engine_failure_is_reported(srv):
 def test_metrics(srv):
     stream(srv[0], "/v1/completions", {"prompt": [1], "max_tokens": 5}); m = srv[0].get("/metrics").text
     assert "invariant_tokens_total 5" in m and 'invariant_ttft_seconds{quantile="0.99"}' in m
+
+
+def test_adapter_is_chosen_by_model_name():
+    from invariant.pool import AdapterPool
+    from tests.test_pool import LoraModel, truth as lora_truth
+    m = LoraModel(200, 4, 2); app = create_app(Engine(m, pool=AdapterPool(2, ["x", "y", "z"], m.load)), Tok())
+    from fastapi.testclient import TestClient
+    with TestClient(app) as c:
+        assert [d["id"] for d in c.get("/v1/models").json()["data"]] == [MODEL_NAME, "x", "y", "z"]
+        for a in ("x", "y", "z", MODEL_NAME):
+            b = {"model": a, "prompt": [1, 2], "max_tokens": 6}; want = lora_truth(Request(0, [1, 2], 6, adapter=None if a == MODEL_NAME else a))
+            assert [e["choices"][0]["token_id"] for e in stream(c, "/v1/completions", b)] == want
+        assert c.post("/v1/completions", json={"model": "nope", "prompt": [1]}).status_code == 404 and "invariant_adapter_misses_total 3" in c.get("/metrics").text

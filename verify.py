@@ -107,8 +107,8 @@ def night2_numbers():
     p = got["preview"]; return f"alone vs batch of 64: {p['logits_same_bits']}/{p['logits']} logits same bits, {p['texts_changed']}/{p['texts']} texts changed"
 
 
-def _adapters():
-    h, rows = trace.load(R / "engine/adapters.jsonl"); c, ref = h["config"], {r["id"]: r for r in rows if r["config"] == "reference"}; out = {}
+def _adapters(file="adapters"):
+    h, rows = trace.load(R / f"engine/{file}.jsonl"); c, ref = h["config"], {r["id"]: r for r in rows if r["config"] == "reference"}; out = {}
     need(len(ref) == 36 and len({r["adapter"] for r in ref.values()}) == 9, "expected 36 requests over 8 adapters and the base model")
     for name, cap in (("fp32_alone", "fp32_max_abs"), ("fp32_mixed", "fp32_max_abs"), ("fp16_mixed", "fp16_max_abs")):
         s = [r for r in rows if r["config"] == name]; need(sorted(r["id"] for r in s) == sorted(ref), f"{name}: requests missing")
@@ -131,8 +131,46 @@ def adapters_vs_merged():
 
 @check
 def real_adapters_vs_merged():
-    """the same for the trained adapters (night 6)"""
-    raise Pending
+    """the same for the 8 trained adapters, which are the very files that were scored on held-out data"""
+    if not (R / "engine/adapters_real.jsonl").exists(): raise Pending
+    got, c = _adapters("adapters_real"), json.loads(CLAIMS.read_text()).get("adapters_real"); need(got == c, f"claimed {c}, recomputed {got}")
+    a, b = (trace.load(R / f)[0]["config"]["adapter_sha"] for f in ("engine/adapters_real.jsonl", "adapters/heldout.jsonl")); need(a == b, "different adapter files were scored and compared")
+    return "max|d|: " + ", ".join(f"{k} {v['max_abs']:.2g}" for k, v in got.items() if "_" in k and isinstance(v, dict))
+
+
+def _heldout():
+    _, rows = trace.load(R / "adapters/heldout.jsonl"); L = {(r["adapter"], r["task"]): r["loss_sum"] / r["tokens"] for r in rows}; tasks = sorted({t for _, t in L})
+    need(len(rows) == len(L) == 72 and len(tasks) == 8, "expected 9 models x 8 tasks")
+    for t in tasks: need(len({r["tokens"] for r in rows if r["task"] == t}) == 1, f"{t}: models were scored on different tokens")
+    return {t: {"base": round(L[None, t], 3), "own": round(L[t, t], 3), "rank_of_own": 1 + sum(L[a, t] < L[t, t] for a in tasks)} for t in tasks}
+
+
+@check
+def trained_adapters():
+    """held-out loss of the 8 trained adapters: each beats the base model on its own task"""
+    if not (R / "adapters/heldout.jsonl").exists(): raise Pending
+    got, c = _heldout(), json.loads(CLAIMS.read_text()).get("heldout"); need(got == c, f"claimed {c}, recomputed {got}")
+    for t, v in got.items(): need(v["own"] < v["base"], f"{t}: the adapter is no better than the base model")
+    return f"own adapter beats base on 8/8 tasks, is the best of the 8 on {sum(v['rank_of_own'] == 1 for v in got.values())}"
+
+
+def _paging():
+    h, rows = trace.load(R / "engine/paging.jsonl"); c, reqs, end = h["config"], rows[:-1], rows[-1]; p = end["pool"]
+    names = [r["adapter"] for r in reqs]; need(len(set(names)) == c["adapters"] and all(names.count(n) == 2 for n in set(names)), "expected two requests per adapter")
+    need(all(len(r["tokens"]) == r["max_new"] for r in reqs), "a request lost tokens")
+    need(end["slots_checked"] == end["slots_identical"] == p["misses"] + p["prefetches"], "a slot was not checked, or held the wrong bytes")
+    need(p["misses"] + p["prefetches"] - p["evictions"] <= c["slots"] and end["most_adapters_running"] <= c["slots"], "more adapters than slots")
+    need(end["free_blocks"] == end["blocks"], "KV blocks leaked"); alone = [r for r in reqs if "alone" in r]; diff = [r for r in alone if r["alone"] != r["tokens"]]
+    need(all(r["margin_there"] <= c["near_tie_margin"] for r in diff), "a token changed away from a near-tie")
+    return {"adapters": c["adapters"], "slots": c["slots"], "requests": len(reqs), "loads": end["slots_checked"], "evictions": p["evictions"], "rerun_alone": len(alone), "rerun_different": len(diff)}
+
+
+@check
+def paging():
+    """256 adapters through 28 GPU slots: every load bit-identical to host RAM, reruns alone differ only at near-ties"""
+    if not (R / "engine/paging.jsonl").exists(): raise Pending
+    got, c = _paging(), json.loads(CLAIMS.read_text()).get("paging"); need(got == c, f"claimed {c}, recomputed {got}")
+    return f"{got['adapters']} adapters, {got['loads']} loads all identical, {got['rerun_different']}/{got['rerun_alone']} reruns differ at a near-tie"
 
 
 @check

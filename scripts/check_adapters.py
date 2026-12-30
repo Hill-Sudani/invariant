@@ -1,4 +1,4 @@
-"""Night 5: does a batch that mixes adapters give each request what its own adapter would give alone?
+"""Nights 5 and 6: does a batch that mixes adapters give each request what its own adapter would give alone?
 
 Answer key: PEFT merges one adapter at a time into the fp32 weights and plain Hugging Face code runs the result. None of our
 code is involved, so a misread file format, scale or matrix order would show. Limits are those of night 2, set before running.
@@ -7,7 +7,7 @@ fp32_alone  one request at a time, prompt in one step, answer in another (the pr
 fp32_mixed  all 36 requests (8 adapters and the base model) in one batch, token by token (the decode path)
 fp16_mixed  the same as served
 """
-import os, tempfile
+import os, sys, tempfile
 import numpy as np, torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM
@@ -15,7 +15,9 @@ from invariant import trace
 from invariant.lora import read_adapter
 from invariant.model import Model
 from scripts.check_engine import LIMITS, M, fragment
-ADAPTERS, PER, NEW = [f"syn{i:03d}" for i in range(8)], 4, 32
+REAL = "--real" in sys.argv         # the 8 trained adapters instead of 8 synthetic ones
+TASKS = ["brainstorming", "classification", "closed_qa", "creative_writing", "general_qa", "information_extraction", "open_qa", "summarization"]
+ADAPTERS, PER, NEW = TASKS if REAL else [f"syn{i:03d}" for i in range(8)], 4, 32
 
 
 @torch.inference_mode()
@@ -63,8 +65,8 @@ def main():
     reqs = [{"id": i, "adapter": names[i % 9], "prompt_id": rows[i]["id"], "prompt": rows[i]["prompt_tokens"]} for i in range(9 * PER)]
     with tempfile.NamedTemporaryFile(dir=os.path.expanduser("~"), prefix=".invariant_ref_") as f:
         mm = np.memmap(f, np.float32, "w+", shape=(len(reqs), NEW, 151936)); reference(reqs, mm); torch.cuda.empty_cache()
-        tr = trace.Trace("results/engine/adapters.jsonl", "adapters_vs_merged_fp32", {"limits": LIMITS, "new_tokens": NEW, "adapters": ADAPTERS,
-            "adapter_sha": {a: trace.sha256_file(f"adapters/{a}/adapter_model.safetensors") for a in ADAPTERS}, "synthetic": True})
+        tr = trace.Trace(f"results/engine/adapters{'_real' * REAL}.jsonl", "adapters_vs_merged_fp32", {"limits": LIMITS, "new_tokens": NEW, "adapters": ADAPTERS,
+            "adapter_sha": {a: trace.sha256_file(f"adapters/{a}/adapter_model.safetensors") for a in ADAPTERS}, "synthetic": not REAL})
         for r in reqs: tr.write({"config": "reference", "id": r["id"], "adapter": r["adapter"], "prompt_id": r["prompt_id"], "tokens": r["tokens"], "margins": r["margins"],
                                  "changed_vs_base": None if r["adapter"] is None else r["tokens"] != rows[r["prompt_id"]]["tokens"][:NEW]})
         for name, dt, groups in (("fp32_alone", torch.float32, [[r] for r in reqs]), ("fp32_mixed", torch.float32, [reqs]), ("fp16_mixed", torch.float16, [reqs])):

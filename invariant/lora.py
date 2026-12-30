@@ -4,8 +4,10 @@ A slot is one flat row of GPU memory holding a whole adapter, so loading one is 
 A[name] and B[name] are views into those rows, indexed by slot.
 """
 import json
+from concurrent.futures import ThreadPoolExecutor
 import torch
 from safetensors import safe_open
+from invariant.pool import AdapterPool
 
 MODULES = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj", "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj"]
 
@@ -53,7 +55,35 @@ class Slots:
         self.A, self.B = {}, {}
         for (name, w), (at, (r, k)) in lay.items(): getattr(self, w)[name] = self.flat[:, at:at + r * k].view(num, r, k)
 
-    def load(self, slot, flat, scale): self.flat[slot].copy_(flat, non_blocking=True); self.scale[slot] = scale
+        self.stream = torch.cuda.Stream(); self.ready = {}
+
+    def load(self, slot, flat, scale):
+        """Start the copy on a separate stream, so it can overlap with a step that does not use this slot.
+        Safe because a slot is only refilled between steps and only when no running request uses it."""
+        with torch.cuda.stream(self.stream): self.flat[slot].copy_(flat, non_blocking=True); self.ready[slot] = self.stream.record_event()
+        self.scale[slot] = scale
+
+    def wait(self, slots):
+        """Make the GPU (not the CPU) wait until these slots have arrived."""
+        for s in slots:
+            if s in self.ready: torch.cuda.current_stream().wait_event(self.ready.pop(s))
+
+
+class HostStore:
+    """Every adapter in pinned host RAM, in the layout of a GPU slot, so loading one is a single DMA copy.
+    PyTorch rounds each pinned allocation up to a power of two, so one 4.5 GB piece would really take 8 GB.
+    61 rank-16 adapters are 1023.7 MiB: just under 1 GiB, almost nothing wasted."""
+    GROUP = 61
+
+    def __init__(self, folders, c, rank=16, dtype=torch.float16):
+        self.index = {f.rstrip("/").rsplit("/", 1)[-1]: i for i, f in enumerate(folders)}; n = layout(c, rank)[1]
+        if len(self.index) != len(folders): raise ValueError("two adapters have the same name")
+        self.parts = [torch.empty(min(self.GROUP, len(folders) - i), n, dtype=dtype, pin_memory=True) for i in range(0, len(folders), self.GROUP)]
+        def read(i): flat, s = read_adapter(folders[i], c, rank, dtype); self.parts[i // self.GROUP][i % self.GROUP] = flat; return s
+        with ThreadPoolExecutor(4) as ex: self.scale = list(ex.map(read, range(len(folders))))      # 4 readers: twice as fast as 1 or 8 here
+
+    def get(self, name): i = self.index[name]; return self.parts[i // self.GROUP][i % self.GROUP], self.scale[i]
+    def pool(self, slots): return AdapterPool(slots.num, self.index, lambda name, s: slots.load(s, *self.get(name)))
 
 
 class LoraBatch:
@@ -69,6 +99,7 @@ class LoraBatch:
             if s is not None and n > 1: self.prompts.append((slice(off, off + n), s))
             elif s is not None: by.setdefault(s, []).append(off)
             off += n
+        pool.wait({s for s in slots if s is not None})
         t = lambda x: torch.tensor(x, device=device)
         self.used = sorted(by); self.lanes = max(map(len, by.values()), default=0)
         if by:

@@ -545,6 +545,85 @@ The adapters changed 28 of 32 answers. That matters: if they changed nothing, th
 
 ---
 
+## Step 10: Trained adapters, and 256 of them on a 4 GB GPU
+
+### What was done and why
+Two things. First, eight adapters that really learned something, so results aren't only about random numbers. Second, a pool that lets 256 adapters share 28 places on the GPU.
+
+### Part 1: training eight small adapters
+The Dolly dataset sorts its examples into 8 kinds of task: brainstorming, classification, summarization and so on. Each adapter trained on one kind, for 200 steps, about 2 to 3 minutes each.
+
+Then every adapter was scored on 48 examples of every task, none of them seen in training. The score is **loss**: how surprised the model is by the right answer. Lower is better.
+
+| Task | Base model | Its own adapter | Place among the 8 adapters |
+|---|---|---|---|
+| brainstorming | 2.535 | 2.419 | 1st |
+| classification | 1.713 | 1.408 | 1st |
+| closed QA | 1.557 | 1.224 | 1st |
+| creative writing | 2.760 | 2.698 | 4th |
+| general QA | 2.540 | 2.441 | 1st |
+| information extraction | 1.307 | 1.016 | 1st |
+| open QA | 2.584 | 2.399 | 3rd |
+| summarization | 1.438 | 1.270 | 1st |
+
+- All eight beat the base model on their own task. Six of the eight are the best there.
+- The gaps between adapters are often small, and 48 examples is a small test. Much of the gain is shared: every adapter learned Dolly's answering style.
+- They also match PEFT's merged weights in a mixed batch: within 0.0004 in fp32 (limit 0.01) and 0.40 in fp16 (limit 0.5).
+
+The other 248 adapters are **synthetic**: random numbers of the right size. We say so wherever a number depends on them. Paging only cares about size.
+
+### Part 2: the pool
+256 adapters take 4.5 GB. The whole GPU has 4 GB. So all of them live in ordinary RAM, and 28 slots on the GPU hold the ones needed now.
+
+```
+Host RAM: 256 adapters           GPU: 28 slots
+[a0][a1][a2] ... [a255]  --->    [a7 PINNED][a2 idle][a91 PINNED] ...
+                        17.6 MB
+                        about 3.5 ms
+```
+
+**Analogy:** a desk and a bookshelf. The desk holds 28 books. To open another, you put back the one you haven't touched for longest, but never one somebody is reading.
+
+- **Pinned:** a running request uses it. Must not be evicted.
+- **Idle:** still on the GPU, nobody is using it. The **least recently used (LRU)** goes first.
+- **Prefetch:** look at the next few requests in the queue and start copying what they need while the GPU is busy with the current step.
+
+(Careful with the word: "pinned" is also used for host RAM that the system may not move, which makes copies to the GPU fast. Different thing, same name.)
+
+### Does each request really get its own adapter?
+Every adapter was requested twice, in random order, so evicted ones had to come back.
+
+| Check | Result |
+|---|---|
+| Bytes in the slot after each load, compared with the original | 510 of 510 identical |
+| 30 requests run again, alone | 2 different, only at a near-tie |
+
+### What went wrong
+Reserving 4.5 GB of fast host memory in one piece failed, and so did pieces of 282 MB. PyTorch rounds each such piece up to a **power of two**: 4.5 GB asks for 8 GB, and 282 MB takes 512 MB. The fix was groups of 61 adapters, which come to 1023.7 MB: just under 1024, so almost nothing is wasted.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Evict the least recently used | popular adapters stay without any tuning | random, or first in first out |
+| A pin lasts as long as the request is running | an adapter can't vanish in the middle of an answer | pinning for one step at a time |
+| Copies use their own GPU queue ("stream") | a copy can overlap with computing. The GPU waits only for slots the step uses | copying in the main queue, which stalls everyone |
+| Strict arrival order, even when all slots are taken | nobody starves | letting later requests overtake. Faster perhaps, and night 7 shows what we pay |
+
+### Read, in this order
+1. `invariant/pool.py`: all of it. It's short, and has no GPU code.
+2. `invariant/lora.py`: `Slots.load()`, `Slots.wait()`, `HostStore`.
+3. `invariant/scheduler.py`: `_leave()`, and the two places `plan()` uses the pool.
+4. `tests/test_pool.py`: `LoraModel` and three planted bugs.
+
+### Interview questions
+1. **How do you serve 256 adapters on 4 GB?** Keep them in host RAM, page them into 28 fixed slots, evict the least recently used, and never evict one in use.
+2. **Why fixed-size slots?** Every adapter has the same size, so any slot fits any adapter and there are no gaps.
+3. **How can you copy into GPU memory while the GPU is computing?** Only into a slot no running request uses, on a separate stream. The next step waits for an event before reading it.
+4. **Can one batch use 64 different adapters?** No, at most 28. A step can't use an adapter that isn't loaded.
+5. **Are your 256 adapters real?** 8 are trained, 248 are synthetic. The trained ones show correctness, the synthetic ones create paging load.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -553,4 +632,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 10, trained adapters and paging them in and out of the GPU.**
+**Next: step 11, comparing with PEFT and predicting when paging hurts.**

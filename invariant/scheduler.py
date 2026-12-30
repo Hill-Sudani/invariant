@@ -9,6 +9,7 @@ There is no separate recovery path, so there is no recovery path to get wrong.
 """
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import islice
 from invariant.kv import BlockManager
 
 
@@ -18,7 +19,7 @@ class Request:
     prompt: list
     max_new: int
     arrival: float = 0.0                    # when the user sent it, not when the engine noticed
-    adapter: int | None = None
+    adapter: str | None = None              # None = base model
     stop: frozenset = frozenset()
     out: list = field(default_factory=list)
     times: list = field(default_factory=list)   # one timestamp per generated token
@@ -30,8 +31,9 @@ class Request:
 
 
 class Scheduler:
-    def __init__(self, mgr: BlockManager, max_running=64, max_tokens=1024, max_len=4096):
+    def __init__(self, mgr: BlockManager, max_running=64, max_tokens=1024, max_len=4096, pool=None, lookahead=4):
         self.mgr, self.max_running, self.max_tokens, self.max_len = mgr, max_running, max_tokens, max_len
+        self.pool, self.lookahead = pool, lookahead     # adapters; a request holds a pin exactly while it is in running
         self.waiting, self.running = deque(), []        # running stays in admission order: oldest first
         self.preemptions = 0
 
@@ -41,24 +43,30 @@ class Scheduler:
         # a request that cannot fit alone would be preempted forever, so refuse it now
         if total > self.max_len or -(-(total - 1) // self.mgr.block_size) > self.mgr.num_blocks:
             raise ValueError(f"request needs {total} tokens, more than this server can hold")
+        if r.adapter is not None and (self.pool is None or r.adapter not in self.pool.known): raise ValueError(f"unknown adapter {r.adapter!r}")
         self.waiting.append(r)
 
     def cached(self, r): return self.mgr.seqs[r.rid].length if r.rid in self.mgr.seqs else 0
     def pending(self, r): return len(r.prompt) + len(r.out) - self.cached(r)
 
+    def _leave(self, r):
+        """r stops running for any reason: give back its KV blocks and its adapter pin."""
+        if r.rid in self.mgr.seqs: self.mgr.release(r.rid)
+        self.running.remove(r)
+        if r.adapter is not None: self.pool.release(r.adapter)
+
     def _preempt(self, r):
         """Drop its KV and requeue it at the front. Generated tokens are kept, so the user never sees a rewind."""
-        if r.rid in self.mgr.seqs: self.mgr.release(r.rid)
-        self.running.remove(r); self.waiting.appendleft(r); r.preempted += 1; self.preemptions += 1
+        self._leave(r); self.waiting.appendleft(r); r.preempted += 1; self.preemptions += 1
 
     def abort(self, rid) -> bool:
         """The client went away: free its memory now instead of finishing an answer nobody reads."""
-        for q in (self.waiting, self.running):
-            for r in q:
-                if r.rid == rid:
-                    q.remove(r); r.finish_reason = "abort"
-                    if rid in self.mgr.seqs: self.mgr.release(rid)
-                    return True
+        for r in [*self.waiting, *self.running]:
+            if r.rid == rid:
+                r.finish_reason = "abort"
+                if r in self.running: self._leave(r)
+                else: self.waiting.remove(r)
+                return True
         return False
 
     def plan(self) -> list:
@@ -90,11 +98,14 @@ class Scheduler:
         while self.waiting and budget > 0 and not preempted and len(self.running) < self.max_running:
             r = self.waiting[0]; need = self.mgr.blocks_needed(r.rid, len(r.tokens))
             if need > free() - promised - len(self.running): break
+            if r.adapter is not None and not self.pool.acquire(r.adapter): break    # every slot is in use by running requests
             self.waiting.popleft(); self.running.append(r)
             n = min(len(r.tokens), budget); now = self.mgr.blocks_needed(r.rid, n)
             work.append((r, n)); taken += now; budget -= n; promised += need - now
         if not work and self.running:               # half-loaded prompts blocking each other: free the newest
             self._preempt(self.running[-1]); return self.plan()
+        if self.pool:                               # start copying what the queue needs next, while the GPU computes this step
+            self.pool.prefetch(list(dict.fromkeys(r.adapter for r in islice(self.waiting, self.lookahead) if r.adapter is not None)))
         return work
 
     def commit(self, work, next_tokens, now) -> list:
@@ -105,7 +116,7 @@ class Scheduler:
             r.out.append(t); r.times.append(now); new.append((r, t))
             if t in r.stop or len(r.out) == r.max_new:
                 r.finish_reason = "stop" if t in r.stop else "length"
-                self.mgr.release(r.rid); self.running.remove(r)
+                self._leave(r)
         return new
 
 
@@ -117,5 +128,6 @@ class Engine:
     def step(self, clock) -> list:
         work = self.sched.plan()
         if not work: return []
-        logits = self.model.step([(r.rid, r.tokens[self.sched.cached(r):][:n]) for r, n in work])
+        feed, pool = [(r.rid, r.tokens[self.sched.cached(r):][:n]) for r, n in work], self.sched.pool
+        logits = self.model.step(feed, slots=[pool.slot.get(r.adapter) for r, _ in work]) if pool else self.model.step(feed)
         return self.sched.commit(work, logits.argmax(-1).tolist(), clock())     # .tolist() waits for the GPU, so the time is real

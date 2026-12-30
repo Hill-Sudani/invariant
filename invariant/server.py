@@ -83,13 +83,14 @@ def create_app(engine: Engine, tok, eos=frozenset()):
     @asynccontextmanager
     async def life(app):
         app.state.et = EngineThread(engine); yield; app.state.et.stop()
-    app = FastAPI(title="Invariant", lifespan=life)
+    app = FastAPI(title="Invariant", lifespan=life); names = engine.sched.pool.known if engine.sched.pool else ()
 
     async def serve(body, ids, http, chat):
-        if body.model != MODEL_NAME: raise HTTPException(404, f"unknown model {body.model!r}")
+        adapter = None if body.model == MODEL_NAME else body.model          # an adapter is chosen by its name, as in vLLM
+        if adapter and adapter not in names: raise HTTPException(404, f"unknown model {body.model!r}")
         if body.temperature != 0: raise HTTPException(400, "only greedy decoding is supported: temperature must be 0")
         et = app.state.et; rid = next(et.ids); kind = "chat.completion" if chat else "text_completion"
-        r = Request(rid, ids, body.max_tokens, arrival=time.perf_counter(), stop=frozenset() if body.ignore_eos else eos)
+        r = Request(rid, ids, body.max_tokens, arrival=time.perf_counter(), adapter=adapter, stop=frozenset() if body.ignore_eos else eos)
         q, de = et.submit(r, asyncio.get_running_loop()), Detokenizer(tok)
         first = await q.get()                           # errors surface before any response bytes are sent
         if isinstance(first, ValueError): raise HTTPException(400, str(first))
@@ -134,7 +135,7 @@ def create_app(engine: Engine, tok, eos=frozenset()):
         return await serve(b, list(ids), http, True)
 
     @app.get("/v1/models")
-    async def models(): return {"object": "list", "data": [{"id": MODEL_NAME, "object": "model", "owned_by": "local"}]}
+    async def models(): return {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "local"} for n in [MODEL_NAME, *names]]}
 
     @app.get("/health")
     async def health():
@@ -146,6 +147,7 @@ def create_app(engine: Engine, tok, eos=frozenset()):
         et, s = app.state.et, engine.sched; out = {f"invariant_{k}_total": v for k, v in et.counters.items()}
         out |= {"invariant_preemptions_total": s.preemptions, "invariant_running": len(s.running), "invariant_waiting": len(s.waiting),
                 "invariant_kv_blocks_free": len(s.mgr.free), "invariant_kv_blocks": s.mgr.num_blocks}
+        if s.pool: out |= {f"invariant_adapter_{k}_total": v for k, v in s.pool.stats.items()} | {"invariant_adapters_on_gpu": len(s.pool.slot)}
         if et.done:
             ttft = [r.times[0] - r.arrival for r in et.done]; tpot = [(r.times[-1] - r.times[0]) / (len(r.times) - 1) for r in et.done if len(r.times) > 1]
             for p in (50, 99):
@@ -158,14 +160,16 @@ def create_app(engine: Engine, tok, eos=frozenset()):
 def main():
     import argparse, torch, uvicorn
     from transformers import AutoTokenizer
+    from invariant.lora import HostStore
     from invariant.model import Model
-    a = argparse.ArgumentParser(); a.add_argument("--port", type=int, default=8000); a.add_argument("--blocks", type=int, default=4000); a = a.parse_args()
+    a = argparse.ArgumentParser(); a.add_argument("--port", type=int, default=8000); a.add_argument("--blocks", type=int, default=4000)
+    a.add_argument("--adapters", nargs="*", default=[], help="PEFT folders"); a.add_argument("--slots", type=int, default=28); a = a.parse_args()
     torch.cuda.set_per_process_memory_fraction(0.80); path = "models/qwen2.5-0.5b-instruct"
-    m = Model(path, a.blocks)
+    m = Model(path, a.blocks, adapter_slots=a.slots if a.adapters else 0); pool = HostStore(a.adapters, m.cfg).pool(m.slots) if a.adapters else None
     for _ in range(30): m.step([(-1, [1] * 8)])
     m.mgr.release(-1)
     eos = json.load(open(f"{path}/generation_config.json"))["eos_token_id"]
-    app = create_app(Engine(m), AutoTokenizer.from_pretrained(path), frozenset(eos if isinstance(eos, list) else [eos]))
+    app = create_app(Engine(m, pool=pool), AutoTokenizer.from_pretrained(path), frozenset(eos if isinstance(eos, list) else [eos]))
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")        # local only: there is no authentication
 
 

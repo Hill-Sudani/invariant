@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-5 done, nights 6-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-6 done, nights 7-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -102,6 +102,16 @@ Hugging Face static batching has the better time per token at 2, 4 and 8 request
 
 > **Open problem:** in a quick profile (not checked by `verify.py`), a 64-request step took 49 ms without adapters and 117 ms with 28. Many small GPU calls are the likely cause. Standard mode must be made fast before night 10, or the cost of invariance (Y%) would look smaller than it is.
 
+### Night 6 measurements
+
+| Question | Result (**measured**) |
+|---|---|
+| Did the 8 adapters learn their task? | held-out loss (48 examples per task): each beats the base model on its own task; 6 of 8 are the best of the 8 there (creative writing is 4th, open QA 3rd) |
+| Do they match PEFT-merged weights in a mixed batch? | within 0.0004 in fp32 (limit 0.01), 0.40 in fp16 (limit 0.5) |
+| Can 256 adapters share 28 slots? | 512 requests, 510 loads, all bit-identical to host RAM; 2 of 30 requests rerun alone changed, only at near-ties |
+
+Trained on Dolly's 8 task types, rank 16, 200 steps each. The other 248 adapters are synthetic (random weights, B scaled so each change is 5% of the weight matrix).
+
 ## 5. Architecture
 
 ```
@@ -148,6 +158,10 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 | D16 | Standard-mode attention runs decodes and prompts in separate groups | padding every decode to the longest prompt made a step with a 500-token prompt take 333 ms at 64 running requests; grouped it takes 104 ms. Slightly slower with one request running | one padded rectangle |
 | D17 | Standard-mode LoRA: decodes in one padded lane per active adapter, prompts one by one | fastest of three layouts in a quick profile: 117 ms per step against 176 (copy A and B per row) and 177 (lanes for all 28 slots) | the other two |
 | D18 | Refuse adapters with DoRA, rsLoRA, trained biases, per-layer ranks or another rank | loading them partly would give wrong answers silently | best effort |
+| D19 | A request pins its adapter from admission until it stops running | an adapter can't be evicted mid-answer, and distinct running adapters never exceed the slots | pin per step |
+| D20 | Strict arrival order even when every slot is pinned | no starvation; the cost is measured on night 7 | let requests with loaded adapters overtake |
+| D21 | Adapter copies on their own CUDA stream, with events | copies overlap with computing; a step waits only for slots it uses | copies in the main stream |
+| D22 | Host adapters pinned in groups of 61 | PyTorch rounds pinned allocations up to a power of two; 61 adapters are 1023.7 MiB, so almost nothing is wasted | one 4.5 GB piece: asks for 8 GB and fails |
 
 ## 7. Experiments
 
@@ -164,7 +178,7 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 
 ## 8. verify.py
 
-Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers synthetic adapters vs merged weights. Pending: trained adapters vs merged weights, invariance, PEFT baseline, paging model. Pending checks print PENDING and never count as passes.
+Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss and paging. Pending: invariance, PEFT baseline, paging model. Pending checks print PENDING and never count as passes.
 
 Eleven tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
 
@@ -177,7 +191,7 @@ Eleven tampering tests pass now, including changing a trace *and* fixing its has
 | 3 (done) | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
 | 4 (done) | API, metrics, HF baseline | first latency vs throughput curve |
 | 5 (done) | mixed-adapter LoRA | matches merged fp32 weights |
-| 6 | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
+| 6 (done) | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
 | 7 | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |
 | 8 | divergence study | X% with an interval |
 | 9 | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
@@ -193,7 +207,7 @@ Eleven tampering tests pass now, including changing a trace *and* fixing its has
 
 | Risk | State | Plan |
 |---|---|---|
-| Host RAM: 16 GB total, 1.7 GB was free, 256 adapters need 4.5 GB | **open** | close apps for runs, or use 128 |
+| Host RAM: 16 GB total, 1.7 GB was free, 256 adapters need 4.5 GB | fits in the 8 GB WSL cap; at least 1.7 GB stayed free in the paging run | close apps for runs, or use 128 |
 | WSL memory: a script that kept all logits in RAM was killed at 7.5 GB and left the VM crashing | fixed | stream comparisons, cap WSL at 8 GB with 8 GB swap, reject timed runs that swapped |
 | Kernel launch overhead dominates small batches | likely | fuse Q, K, V shrink; report cost by batch size, not one number |
 | 60 W cap and heat skew timings | managed | log temperature and clocks in every trace, alternate the run order |
