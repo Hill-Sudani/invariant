@@ -370,6 +370,20 @@ def vllm_on_this_laptop():
     return "; ".join(f"{m}: distinct results in 24 {v['distinct_in_24']}, answers changed {v['alone_vs_batch']['answers_changed']}/128" for m, v in got.items() if m != "tok_s") + f"; tok/s {got['tok_s']}"
 
 
+@check
+def readme():
+    """the README's numbers are the claims' numbers"""
+    c, t = json.loads(CLAIMS.read_text()), (trace.ROOT / "README.md").read_text(encoding="utf8"); s, i, q, v = c["divergence_standard"], c["divergence_invariant"], c["peft"], c["vllm"]; served = s["served"]; m = c["cost"]["step_ms"]["one prompt of 500"]
+    stress = trace.load(R / "divergence/invariant_stress.jsonl")[1][-1]; n = sum(r["vectors"] for r in i.values()); ours, theirs = (statistics.median(v["tok_s"][k]) for k in ("ours_invariant", "vllm_invariant"))
+    want = [f"{served['answers_changed']} of 512 under live traffic: **{served['answers_changed_pct']}%** (95% interval {served['ci95'][0]} to {served['ci95'][1]}%)", f"**{i['served']['answers_changed']} of 512**. Of {n:,} logit vectors compared, {n - sum(r['vectors_same_bits'] for r in i.values())} differ",
+            f"{stress['preemptions']} preemptions and {stress['pool']['evictions']} evictions", f"**{c['cost']['throughput_pct']}%** of the throughput", f"{c['correctness_exact']['fp32_batch16']:.5f} in fp32, {c['correctness_exact']['fp16_batch64']:.2f} in fp16",
+            f"managed {q['peft_swap']['tok_s']} tokens/s on 40 requests where this engine did {q['ours_vs_peft']['tok_s']}", f"({q['peft_swap']['swap_ms_p50']:.0f} ms)", f"{c['bench']['hf_static_r4']['tpot_p50']:.0f} against {c['bench']['ours_r4']['tpot_p50']:.0f} ms at 4",
+            "| " + ", ".join(map(str, v["stock"]["distinct_in_24"]["adapter"])) + " | " + ", ".join(map(str, v["invariant"]["distinct_in_24"]["adapter"])) + " |", f"| {v['stock']['alone_vs_batch']['answers_changed']} | {v['invariant']['alone_vs_batch']['answers_changed']} |",
+            f"about {round(ours, -1):,.0f} against {round(theirs, -1):.0f} tokens/s"]
+    for w in want: need(w in t, f"README does not say: {w}")
+    need(round(100 * (m["invariant"] / m["paged"] - 1)) == 43, "the plot title says 43%"); return f"{len(want)} statements match"
+
+
 def live():
     """re-run 4 reference prompts in fp32 on this GPU; logits must match bit for bit"""
     import torch

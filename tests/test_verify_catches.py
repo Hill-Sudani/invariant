@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def repo(tmp_path):
     for d in ("invariant", "results"): shutil.copytree(ROOT / d, tmp_path / d, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(ROOT / "verify.py", tmp_path); return tmp_path
+    [shutil.copy(ROOT / f, tmp_path) for f in ("verify.py", "README.md")]; return tmp_path
 
 
 def run(repo): return subprocess.run([sys.executable, "verify.py"], cwd=repo, capture_output=True, text=True)
@@ -62,3 +62,4 @@ def test_stress_run_without_stress(repo):
 def test_uncaught_bug(repo):
     rel = "results/engine/bugs.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); i = next(i for i, l in enumerate(L) if b'"bug": "position"' in l and i); d = json.loads(L[i]); d["differ"] = 0
     L[i] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "nobody noticed position" in run(repo).stdout
+def test_prettier_readme(repo): edit(repo / "README.md", b"**93.0%**", b"**99.0%**"); assert "FAIL    readme" in run(repo).stdout

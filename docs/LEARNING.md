@@ -1005,6 +1005,39 @@ So **my engine isn't the only one that can do this**. Say so before anyone asks.
 
 ---
 
+## Step 17: One page that can't lie
+
+### What was done and why
+Most people will only read the README. So it has four plots, the main numbers, and the limits, and `verify.py` checks that the numbers in the text are the measured ones.
+
+### The core idea
+```
+raw traces --> claims.json --> README text and plots
+     ^______________|_______________|
+          verify.py recomputes and compares
+```
+If someone (me included) edits "93.0%" to "99.0%" in the README, the check fails. One of the tampering tests does exactly that.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Say on the first screen that vLLM has this too | an interviewer will know, and hiding it costs all trust | mentioning it at the bottom |
+| Cost against the fastest opponent | 93% is honest; "twice as fast" compares with my own slow attention | the prettier number |
+| Show where Hugging Face and vLLM win | results without a loser look tuned | leaving those rows out |
+| A log scale for waiting times | 0.1 s and 47 s must fit in one picture | a linear scale, where every small value looks like zero |
+
+### The project in 30 seconds
+Practise saying this:
+
+> "Language model servers put many users in one batch, and that changes the last bits of the maths. I measured it: about 5% of answers changed. I built an engine for a 4 GB laptop GPU where that can't happen, because every sum is done in a fixed order. I checked 118,784 logit vectors, also with interrupted requests and swapped adapters, and none differed. It costs about 7% of the speed. vLLM can do this too; I built mine to understand it down to the kernels, and to prove it."
+
+### Interview questions
+1. **What was the hardest part?** Attention. A token must get the same bits whether it came with the prompt or was generated later, so the pieces sit at absolute positions.
+2. **What did you get wrong?** Three things. A stress test that never stressed anything. A cost comparison against an opponent that was slow for other reasons. A planted bug my test missed. All three are written up in steps 14 and 15.
+3. **What would you do next?** A faster matrix multiply for long prompts, since that is where the cost is. Then sampling with a seed per request.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -1013,4 +1046,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 17, putting it all on one page.**
+**That was the last step.** Now cover the answers and try the questions.

@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-11 done, night 12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: all 12 nights done. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -238,7 +238,7 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 
 Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss, paging, the PEFT baseline, the paging model, divergence, invariance and its cost. Pending checks print PENDING and never count as passes.
 
-Fourteen tampering tests pass now, including changing a trace *and* fixing its hash. Eleven engine bugs are injected into copies of the source by `scripts/break_engine.py`; `verify.py` checks that every one was caught and that the clean copy passed while preempting and evicting.
+Fifteen tampering tests pass now, including changing a trace *and* fixing its hash. Eleven engine bugs are injected into copies of the source by `scripts/break_engine.py`; `verify.py` checks that every one was caught and that the clean copy passed while preempting and evicting.
 
 ## 9. Schedule and gates
 
@@ -255,7 +255,7 @@ Fourteen tampering tests pass now, including changing a trace *and* fixing its h
 | 9 (done) | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
 | 10 (done) | invariant attention, I1-I5, cost | 0 of N, and Y% |
 | 11 (done) | injected bugs, vLLM on the 3050 | every bug caught |
-| 12 | README, plots | ready to show |
+| 12 (done) | README, plots | ready to show |
 
 **Cut lines:** nights 9-10 slip: ship invariance for the LoRA path only, and say that it does *not* give invariant outputs, since arXiv 2611.10334 shows LoRA-only is not enough. Night 6 slips: 64 adapters, smaller pool.
 
@@ -286,7 +286,7 @@ Fourteen tampering tests pass now, including changing a trace *and* fixing its h
 11. **How big is an adapter?** Derive 17.6 MB.
 12. **What if a batch needs more adapters than slots?** It can't run. The scheduler caps it at 28.
 13. **How many adapters are real?** About 8. Synthetic ones cost the same bytes and FLOPs but say nothing about quality.
-14. **What did invariance cost, and where?** Night 10.
+14. **What did invariance cost, and where?** 7% throughput against the fastest mode without it. All of it in long prompts (82 against 57 ms for 500 tokens), none in decode steps.
 15. **How do you know it isn't consistently wrong?** Separate fp32 correctness test.
 16. **Doesn't vLLM do this?** Yes, in beta. Explain what you built, what you measured, and where vLLM wins.
 17. **Why fp16 when bf16 has more range?** Measured: closer to fp32 on this model, no overflow.
