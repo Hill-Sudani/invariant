@@ -711,6 +711,195 @@ The swap itself takes only 6 ms. The problem is that requests with different ada
 
 ---
 
+## Step 12: How often does the batch change your answer?
+
+### What was done and why
+This is the problem the whole project is about, measured properly. The same 512 prompts were answered alone, and then in company. Every answer was compared token by token, and every logit vector bit by bit.
+
+### The core idea
+```
+(a + b) + c   is not always   a + (b + c)       in floating point
+```
+The GPU library picks the fastest order of adding for each batch shape. Another batch, another order, another last bit. Usually nobody sees it. But when two next words are almost tied, the last bit decides, and from there the whole answer goes another way.
+
+**Analogy:** a coin standing on its edge. A breath from the next table decides which side it lands on.
+
+### The result (standard mode, up to 64 tokens per answer)
+
+| Compared with running alone | Answers changed | 95% interval | Requests with any logit changed |
+|---|---|---|---|
+| Realistic traffic, 8 requests per second | 25 of 512 (4.9%) | 3.3 to 7.1% | 512 of 512 |
+| Fixed batches of 64 | 22 of 512 (4.3%) | 2.9 to 6.4% | 512 of 512 |
+| Fixed batches of 8 | 27 of 512 (5.3%) | 3.6 to 7.6% | 512 of 512 |
+| Alone, a second time (64 prompts) | 0 of 64 | | 0 of 64 |
+
+- **About 1 answer in 20 changes** because of who else is in the batch.
+- **The last row is the control.** The machine agrees with itself when the batch is the same. So it isn't random: it's the batch.
+- **All requests are touched, few answers change.** The bits differ everywhere, but only near-ties turn into different words.
+- **Always say the length.** These are answers of at most 64 tokens. Longer answers have more chances to tip over.
+- An answer counts as changed only up to its end marker, which is what a user would see.
+
+### Does the cheap fix work?
+People suggest: always fill the batch to 64 rows, so the shape never changes. I tested it fairly, and **in that test it worked**: 8192 of 8192 logit vectors had the same bits, alone with 63 dummies or among 63 real neighbours.
+
+But look at what it needs:
+
+| Condition | Why it's a problem |
+|---|---|
+| Every decode step has exactly 64 rows | one lonely user costs as much as 64 |
+| Every prompt is read in a step of its own | prompts and answers can't share a step, so others wait |
+| A prompt is never split, and nobody is preempted | recomputing after preemption uses another shape, so other bits |
+
+So it's a real option for a server that is always full. It isn't one for a server that mixes prompts and answers, which is what makes continuous batching fast.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| 512 prompts and a 95% interval | with 64 prompts the result could have been anything from about 1% to 13% | a single percentage without an interval |
+| Compare bits as well as words | words can match by luck | comparing text only |
+| Stop comparing bits once the words differ | after that the inputs differ, so of course the bits do | counting everything, which looks more dramatic |
+| The 8 trained adapters and the base model | real use, not random weights | synthetic adapters |
+
+### Read, in this order
+1. `scripts/divergence.py`: the list of runs at the top, then `lockstep()` and `served()`.
+2. `invariant/stats.py`: `divergence()` and `wilson()`.
+3. `tests/test_stats.py`: a four-line example you can check by hand.
+
+### Interview questions
+1. **Why does batching change the output of the same model?** Floating-point addition isn't associative, and the library's order of adding depends on the batch shape.
+2. **Isn't that just randomness?** No. The same batch twice gives the same bits. It depends on the company, not on chance.
+3. **How big is the effect?** 4.9% of answers up to 64 tokens, 95% interval 3.3 to 7.1%, on this model, GPU and set of prompts. Not a universal number.
+4. **Why does it matter if both answers are fine?** You can't reproduce a bug, an evaluation or an audit if the answer depends on strangers' traffic.
+5. **Why not just pad to 64?** It worked in a controlled test. It wastes work at low load, and breaks once prompts are split, mixed with answers, or recomputed.
+
+---
+
+## Step 13: The invariant kernels
+
+### What was done and why
+Now the fix. Every operation that adds numbers was rewritten so that the order of adding is always the same, whatever the batch looks like. Four kernels, about 60 lines.
+
+### The core idea
+**Fix the size of the pieces, never their number.**
+
+```
+Good: pieces of 64, at fixed places        Bad: always 4 pieces
+100 tokens: [0-63][64-99]                  100 tokens: [0-24][25-49][50-74][75-99]
+130 tokens: [0-63][64-127][128-129]        130 tokens: [0-32][33-65][66-98][99-129]
+             ^ same first piece                          ^ every edge has moved
+```
+
+| Operation | What it adds up | How the order is fixed |
+|---|---|---|
+| Normalisation (RMSNorm) | one row of 896 numbers | one GPU program per row |
+| Matrix multiply | 896 or 4864 products | same tile size for every batch, always first to last |
+| LoRA | the same, with A and B | rows in tiles of 16, one adapter each |
+| Attention | one value per earlier token | pieces of 64 at absolute positions, first to last |
+
+Everything else (adding two vectors, SiLU, rotary positions) works on one number at a time. There is no order to get wrong.
+
+### Attention is the hard one
+A token can be computed in two ways: together with the whole prompt, or alone with everything before it in the cache. Both must give the same bits.
+
+Softmax normally needs the largest score first, which means seeing all pieces. The kernel does it in one pass instead:
+
+```
+for each piece of 64:
+    scores  = q . k
+    new_top = max(top, scores)
+    shrink what we have so far by exp(top - new_top)
+    add this piece
+```
+
+A query at position 70 sees pieces [0-63] and [64-70]. If its neighbour in the tile is at position 500, the loop runs on. But for our query the later pieces are fully masked: multiply by exp(0) = 1, add 0. Nothing changes, not even the last bit.
+
+### How it was tested
+Six requests with different adapters, fed in six different ways: all at once, in pieces of 7, 16 or 65, prompt first and then one by one, and each in its own rhythm. Every logit of every position must have the same bits as running alone. They all do.
+
+Two more tests keep this honest:
+- In fp32 the answers must be **right**, not only repeatable. A kernel that always returns 0 is perfectly invariant.
+- **Standard mode must fail** the same test. If it passed, the test would prove nothing.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Rows in a tile may belong to different requests | each row's sums don't involve its neighbours | one request per tile, which wastes the GPU |
+| Attention reads the KV blocks where they lie | no copying each step | first copying them into one tidy tensor |
+| Base and LoRA are rounded separately, then added | adding two numbers has no order to vary, so it's invariant anyway, and both modes share the LoRA kernel | the PRD's first plan: add in fp32 and round once. More accurate, but not needed |
+| Logits leave in fp32 | fewer exact ties for first place | rounding to fp16 first |
+
+### Read, in this order
+1. `invariant/exact.py`: the comment at the top, `_norm`, then `_gemm`.
+2. `_attention` in the same file, with the loop above next to it.
+3. `tests/test_exact_gpu.py`: `HISTORY` lists the six ways.
+
+### Interview questions
+1. **What makes a kernel batch-invariant?** The order in which one output is summed must not depend on the batch shape. Fix the piece size and go through the pieces in one order.
+2. **Why fixed size and not a fixed number of pieces?** With a fixed number, the edges move as the text grows, so the order changes.
+3. **What is split-K?** Cutting one long sum into parts that run in parallel, then adding the parts. If they are added in the order they finish, the result can change from run to run. We don't split.
+4. **How does your softmax work in one pass?** It keeps a running maximum and rescales the partial result whenever a larger score appears.
+5. **Which operations did you leave alone?** Those that work on each number separately. Without a sum there is no order.
+
+---
+
+## Step 14: Proving it, and what it costs
+
+### What was done and why
+Two questions were left. Does it hold in a real, messy server, not only in tidy tests? And what do you pay for it?
+
+### Proof: the same 512 prompts, now in invariant mode
+
+| Compared with running alone | Logit vectors compared | Different |
+|---|---|---|
+| Realistic traffic, 8 requests per second | 32,768 | **0** |
+| Batches of 64 | 32,768 | **0** |
+| Batches of 8 | 32,768 | **0** |
+| Stress: a server far too small (256 prompts) | 16,384 | **0** |
+| Alone, a second time (64 prompts) | 4,096 | **0** |
+
+Standard mode changed about 5% of the answers in the first three rows.
+
+**The stress run** is the nasty one. All 256 prompts arrive at once, with very little KV memory and only 3 adapter slots. 49 times a request was thrown out and recomputed. 27 adapters were loaded on demand, into whichever slot was free. Prompts were cut into pieces. Still the same bits.
+
+**A lesson in testing:** my first stress run also showed 0 differences, but its counter said 0 preemptions. With 3 slots and nine kinds of request, only about 3 could run at once, so memory never ran out. The test passed without testing anything. Now `verify.py` fails if the stress run didn't preempt and evict.
+
+### Cost: 7%, and why my first two numbers were wrong
+
+| Compared with | Invariant mode's speed | Fair? |
+|---|---|---|
+| My standard mode | 197% | no: that mode's attention copies the KV cache every step |
+| The same, with my attention kernel | 110% | no: its normalisation was many small GPU calls |
+| The same, with my normalisation kernel too | **93%** | yes: only the matrix multiplies differ |
+
+A slow opponent makes anything look good. "Invariance is free" would have been a lovely headline, and false. So the number is **93% of the speed of the fastest version I could build without the guarantee** (about 981 against 1055 tokens per second, GPU always busy, two runs each). The two runs of one mode differ by up to 7% themselves, so read it as "a few percent to about ten".
+
+Where the cost sits:
+
+| One step | Fastest without guarantee | Invariant |
+|---|---|---|
+| 64 answers, one token each | 37 ms | 38 ms |
+| One prompt of 500 tokens | 57 ms | 82 ms |
+
+Small steps cost nothing extra: most of that time is spent launching GPU work. Long prompts cost 43% more, because there PyTorch's matrix multiply (NVIDIA's cuBLAS library) really is better than my simple kernel. So **the more prompt text your traffic has, the higher the price**.
+
+### Right, not only repeatable
+Against Hugging Face in fp32: largest logit error 0.0006 in fp32 and 0.21 in fp16. That is as good as standard mode.
+
+### Read, in this order
+1. `scripts/divergence.py`: "stress" in the comment at the top, then the end of `main()`.
+2. `scripts/cost.py`: why the order of the runs is there and back again.
+3. `invariant/exact.py`: `PagedModel`, the fair opponent, at the bottom.
+4. `verify.py`: `invariance()` and `cost_of_invariance()`.
+
+### Interview questions
+1. **What does invariance cost?** 7% throughput against the fastest non-invariant version of the same engine, on this traffic. Up to 43% on a step that is one long prompt.
+2. **"Same Command, Different Answer" reports about 3x for vLLM's kernels. Why is yours cheaper?** Not comparable. My baseline is my own engine, not vLLM's tuned one, and on a small model much of each step is launch time, which both modes pay.
+3. **Why is preemption the hardest case?** A preempted request re-reads in one go what it first produced token by token. Different shape, same bits needed.
+4. **How do you know your test tests something?** Standard mode must fail it, and the counters must show that preemption and eviction really happened.
+5. **What does the guarantee not cover?** Another GPU, driver, library version or mode. Only greedy decoding so far.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -719,4 +908,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 12, measuring how often answers change with the batch.**
+**Next: step 15, breaking the engine on purpose to see whether the checks notice.**

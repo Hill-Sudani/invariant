@@ -345,5 +345,238 @@
    "loads": 135,
    "max_running": 13
   }
+ },
+ "divergence_standard": {
+  "alone2": {
+   "n": 64,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    5.7
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 4096,
+   "vectors_same_bits": 4096,
+   "first_change_p50": null
+  },
+  "batch64": {
+   "n": 512,
+   "answers_changed": 22,
+   "answers_changed_pct": 4.3,
+   "ci95": [
+    2.9,
+    6.4
+   ],
+   "texts64_changed": 39,
+   "requests_with_any_logit_changed": 512,
+   "vectors": 31421,
+   "vectors_same_bits": 0,
+   "first_change_p50": 26
+  },
+  "batch8": {
+   "n": 512,
+   "answers_changed": 27,
+   "answers_changed_pct": 5.3,
+   "ci95": [
+    3.6,
+    7.6
+   ],
+   "texts64_changed": 43,
+   "requests_with_any_logit_changed": 512,
+   "vectors": 31299,
+   "vectors_same_bits": 4,
+   "first_change_p50": 26
+  },
+  "padded": {
+   "n": 128,
+   "answers_changed": 9,
+   "answers_changed_pct": 7.0,
+   "ci95": [
+    3.7,
+    12.8
+   ],
+   "texts64_changed": 15,
+   "requests_with_any_logit_changed": 128,
+   "vectors": 7697,
+   "vectors_same_bits": 128,
+   "first_change_p50": 26
+  },
+  "served": {
+   "n": 512,
+   "answers_changed": 25,
+   "answers_changed_pct": 4.9,
+   "ci95": [
+    3.3,
+    7.1
+   ],
+   "texts64_changed": 40,
+   "requests_with_any_logit_changed": 512,
+   "vectors": 31497,
+   "vectors_same_bits": 1,
+   "first_change_p50": 28
+  },
+  "padded_vs_crowd": {
+   "n": 128,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    2.9
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 8192,
+   "vectors_same_bits": 8192,
+   "first_change_p50": null
+  }
+ },
+ "divergence_invariant": {
+  "alone2": {
+   "n": 64,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    5.7
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 4096,
+   "vectors_same_bits": 4096,
+   "first_change_p50": null
+  },
+  "batch64": {
+   "n": 512,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    0.7
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 32768,
+   "vectors_same_bits": 32768,
+   "first_change_p50": null
+  },
+  "batch8": {
+   "n": 512,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    0.7
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 32768,
+   "vectors_same_bits": 32768,
+   "first_change_p50": null
+  },
+  "served": {
+   "n": 512,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    0.7
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 32768,
+   "vectors_same_bits": 32768,
+   "first_change_p50": null
+  },
+  "stress": {
+   "n": 256,
+   "answers_changed": 0,
+   "answers_changed_pct": 0.0,
+   "ci95": [
+    0.0,
+    1.5
+   ],
+   "texts64_changed": 0,
+   "requests_with_any_logit_changed": 0,
+   "vectors": 16384,
+   "vectors_same_bits": 16384,
+   "first_change_p50": null
+  }
+ },
+ "cost": {
+  "tok_s": {
+   "standard": [
+    494.1,
+    499.8
+   ],
+   "paged": [
+    1019.8,
+    1089.9
+   ],
+   "invariant": [
+    985.6,
+    975.6
+   ]
+  },
+  "fastest_not_invariant": "paged",
+  "throughput_pct": 93.0,
+  "rate6": {
+   "standard": {
+    "n": 180,
+    "ttft_p50": 97.0,
+    "ttft_p99": 217.2,
+    "tpot_p50": 59.7,
+    "tpot_p99": 69.4,
+    "tok_s": 342.5
+   },
+   "paged": {
+    "n": 180,
+    "ttft_p50": 61.7,
+    "ttft_p99": 202.8,
+    "tpot_p50": 38.8,
+    "tpot_p99": 47.2,
+    "tok_s": 360.9
+   },
+   "invariant": {
+    "n": 180,
+    "ttft_p50": 63.3,
+    "ttft_p99": 230.5,
+    "tpot_p50": 39.6,
+    "tpot_p99": 45.8,
+    "tok_s": 355.6
+   }
+  },
+  "step_ms": {
+   "1 decode": {
+    "invariant": 34.8,
+    "paged": 36.5,
+    "standard": 50.3
+   },
+   "8 decodes": {
+    "invariant": 39.2,
+    "paged": 40.0,
+    "standard": 51.9
+   },
+   "64 decodes": {
+    "invariant": 37.9,
+    "paged": 37.3,
+    "standard": 51.9
+   },
+   "one prompt of 500": {
+    "invariant": 82.0,
+    "paged": 57.3,
+    "standard": 68.0
+   },
+   "64 decodes and a prompt of 500": {
+    "invariant": 102.2,
+    "paged": 75.6,
+    "standard": 104.2
+   }
+  }
+ },
+ "correctness_exact": {
+  "fp32_batch16": 0.00056,
+  "fp16_batch64": 0.20878
  }
 }

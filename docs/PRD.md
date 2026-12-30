@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-7 done, nights 8-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-10 done, nights 11-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -131,6 +131,28 @@ The knee is where predicted. At 12 slots the capacity is 3.4/s predicted and mea
 
 **PEFT, swapping one adapter at a time** (40 requests at 1/s): 22 tokens/s against our 69, and TTFT p50 42 s against 107 ms. A swap takes only 6 ms; the cost is that requests with different adapters can't share a batch (mean batch 1.33). PEFT is overloaded even at this rate, so its TTFT grows with the length of the test. PEFT's mixed-batch option was not measured.
 
+### Nights 8-10 measurements
+
+512 prompts, 64 greedy tokens each, the 8 trained adapters plus the base model, compared with the same request alone in the same mode.
+
+| Run | Standard: answers changed (95% interval) | Invariant: answers changed | Invariant: logit vectors that differ |
+|---|---|---|---|
+| Poisson traffic, 8/s | 25 = 4.9% (3.3-7.1) | 0 | 0 of 32,768 |
+| Batches of 64 | 22 = 4.3% (2.9-6.4) | 0 | 0 of 32,768 |
+| Batches of 8 | 27 = 5.3% (3.6-7.6) | 0 | 0 of 32,768 |
+| Stress (256 prompts, 49 preemptions, adapters evicted) | not run | 0 | 0 of 16,384 |
+| Alone again (64 prompts) | 0 | 0 | 0 of 4,096 |
+
+In standard mode all 512 requests had at least one changed logit; only near-ties become different words. An answer counts as changed up to its end marker. Longer answers would change more often.
+
+**Padding every decode to 64 rows also works, under conditions:** alone with dummies and among real neighbours, 8,192 of 8,192 vectors matched (128 prompts). It needs every decode step full and every prompt read whole in its own step, so no mixing, chunking or recompute.
+
+**Correctness of invariant mode** against Hugging Face fp32: largest logit error 0.0006 (fp32), 0.21 (fp16).
+
+**Cost: 93.0% of the throughput of the fastest mode without the guarantee** (saturated, 28 adapters, two runs each: 986 and 976 against 1020 and 1090 tokens/s). That mode, `paged`, uses our attention and norm kernels with PyTorch's matmuls. Against our original standard mode (494 and 500) invariant mode is about twice as fast, which says that mode's attention is slow, not that invariance is free. Decode steps cost the same (38 against 37 ms at 64 rows); a 500-token prompt costs 82 against 57 ms.
+
+Not done: re-sweeping the KV block size with the in-place attention.
+
 ## 5. Architecture
 
 ```
@@ -169,7 +191,8 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 | D8 | One tile configuration for all batch sizes, no split-K on base matmuls | each output element is summed in the same order at any batch size | tuned per shape: faster but changes bits |
 | D9 | LoRA shrink in fixed K chunks, added in fixed order | keeps some parallelism; same approach as vLLM and arXiv 2611.10334 | atomics (random order) |
 | D10 | Attention split into fixed-*size* KV chunks at absolute positions; write new KV before attending | token 1000 sums the same chunks whether 0 or 999 tokens were cached. Gives I4 | fixed *count* of splits: chunk edges move as the sequence grows |
-| D11 | Sum base + LoRA in fp32, round to fp16 once | one rounding point to reason about | round each part, then add |
+| D11 | Round base and LoRA to fp16 separately, then add (**changed on night 9**) | adding two numbers has no order to vary, so it is invariant, and all modes share one LoRA kernel | the first plan, sum in fp32 and round once: more accurate, not needed for the guarantee |
+| D23 | Measure the cost against the fastest mode we can build without the guarantee | a slow baseline first gave 197% and then 110%; the fair one gives 93% | quoting the number against standard mode |
 | D12 | Hash logits, not text | text can match by luck while logits differ | compare strings |
 | D13 | Raw traces plus SHA-256 manifest; claims in `claims.json` | a claim that doesn't match its trace fails `verify.py` | numbers typed into the README |
 | D14 | Hard cap on GPU memory | your QLoRA project showed Windows silently paging VRAM to RAM, a 41x slowdown. A real out-of-memory error is better | trusting the driver |
@@ -197,9 +220,9 @@ Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 paramete
 
 ## 8. verify.py
 
-Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss, paging, the PEFT baseline and the paging model. Pending: invariance. Pending checks print PENDING and never count as passes.
+Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, engine correctness, load runs, serving metrics against Hugging Face, and `--live` (re-runs reference prompts and compares bits). It also covers adapters vs merged weights, held-out loss, paging, the PEFT baseline, the paging model, divergence, invariance and its cost. Pending checks print PENDING and never count as passes.
 
-Eleven tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
+Thirteen tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
 
 ## 9. Schedule and gates
 
@@ -212,9 +235,9 @@ Eleven tampering tests pass now, including changing a trace *and* fixing its has
 | 5 (done) | mixed-adapter LoRA | matches merged fp32 weights |
 | 6 (done) | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
 | 7 (done) | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |
-| 8 | divergence study | X% with an interval |
-| 9 | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
-| 10 | invariant attention, I1-I5, cost | 0 of N, and Y% |
+| 8 (done) | divergence study | X% with an interval |
+| 9 (done) | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
+| 10 (done) | invariant attention, I1-I5, cost | 0 of N, and Y% |
 | 11 | injected bugs, vLLM on Kaggle | every bug caught |
 | 12 | README, plots | ready to show |
 

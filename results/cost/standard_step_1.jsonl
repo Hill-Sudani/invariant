@@ -1,0 +1,7 @@
+{"config": {"mode": "standard", "rep": 1, "what": "step"}, "env": {"code": "0b5176eeb229fdcd", "cuda": "13.0", "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU", "gpu_state": {"clocks.sm": "1530", "driver_version": "621.47", "memory.used": "2397", "power.draw": "18.04", "temperature.gpu": "71.00"}, "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39", "swap_pages": [667730, 648683], "torch": "2.14.0+cu130", "transformers": "5.18.0"}, "header": true, "kind": "cost"}
+{"ms": [50.775, 51.498, 68.123, 51.964, 110.816, 55.106, 58.248, 59.743, 65.791, 46.785, 46.788, 81.79], "shape": "1 decode"}
+{"ms": [49.998, 74.239, 59.173, 58.085, 51.366, 48.821, 49.465, 49.756, 50.806, 55.115, 67.089, 48.587], "shape": "8 decodes"}
+{"ms": [59.638, 51.886, 52.786, 52.729, 52.608, 55.218, 64.36, 51.942, 50.758, 52.797, 52.169, 51.087], "shape": "64 decodes"}
+{"ms": [67.931, 67.709, 68.106, 73.091, 72.175, 68.375, 68.329, 68.017, 68.092, 68.046, 68.241, 67.605], "shape": "one prompt of 500"}
+{"ms": [101.305, 101.22, 103.59, 108.798, 109.124, 114.798, 103.656, 108.445, 104.744, 105.375, 104.347, 104.438], "shape": "64 decodes and a prompt of 500"}
+{"footer": true, "gpu_state": {"clocks.sm": "1905", "driver_version": "621.47", "memory.used": "2493", "power.draw": "56.84", "temperature.gpu": "78.90"}, "swap_pages": [667730, 648683]}

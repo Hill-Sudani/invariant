@@ -161,11 +161,12 @@ def main():
     import argparse, torch, uvicorn
     from transformers import AutoTokenizer
     from invariant.lora import HostStore
-    from invariant.model import Model
+    from invariant.exact import MODES
     a = argparse.ArgumentParser(); a.add_argument("--port", type=int, default=8000); a.add_argument("--blocks", type=int, default=4000)
-    a.add_argument("--adapters", nargs="*", default=[], help="PEFT folders"); a.add_argument("--slots", type=int, default=28); a = a.parse_args()
+    a.add_argument("--adapters", nargs="*", default=[], help="PEFT folders"); a.add_argument("--slots", type=int, default=28)
+    a.add_argument("--mode", choices=list(MODES), default="invariant", help="see exact.py"); a = a.parse_args()
     torch.cuda.set_per_process_memory_fraction(0.80); path = "models/qwen2.5-0.5b-instruct"
-    m = Model(path, a.blocks, adapter_slots=a.slots if a.adapters else 0); pool = HostStore(a.adapters, m.cfg).pool(m.slots) if a.adapters else None
+    m = MODES[a.mode](path, a.blocks, adapter_slots=a.slots if a.adapters else 0); pool = HostStore(a.adapters, m.cfg).pool(m.slots) if a.adapters else None
     for _ in range(30): m.step([(-1, [1] * 8)])
     m.mgr.release(-1)
     eos = json.load(open(f"{path}/generation_config.json"))["eos_token_id"]

@@ -10,7 +10,7 @@ from pathlib import Path
 from invariant import trace
 from invariant.load import poisson_requests
 from invariant.paging_model import predict
-from invariant.stats import pct, summarize
+from invariant.stats import divergence, pct, summarize
 
 R = trace.ROOT / "results"
 CLAIMS = R / "claims.json"      # the numbers README/PRD quote; each must equal what is recomputed here
@@ -87,6 +87,17 @@ def engine_correctness():
                  f"{name} prompt {r['id']}: token changed at margin {r['ref_margin_there']}, not a near-tie")
         out.append(f"{name} {worst:.2g}")
     return "max|d|: " + ", ".join(out)
+
+
+@check
+def invariant_correctness():
+    """invariant mode is also RIGHT, not only repeatable: same limits against Hugging Face fp32"""
+    if not (R / "engine/correctness_exact.jsonl").exists(): raise Pending
+    h, rows = trace.load(R / "engine/correctness_exact.jsonl"); lim, got = h["config"]["limits"], {}
+    for name, cap in (("fp32_batch16", lim["fp32_max_abs"]), ("fp16_batch64", lim["fp16_max_abs"])):
+        s = [r for r in rows if r["config"] == name]; need(sorted(r["id"] for r in s) == list(range(64)), f"{name}: expected prompts 0..63"); got[name] = round(max(r["max_abs"] for r in s), 5)
+        need(got[name] <= cap, f"{name}: over the limit"); need(all(r["first_divergence"] is None or r["ref_margin_there"] <= lim["near_tie_margin"] for r in s), f"{name}: a token changed away from a near-tie")
+    need(got == json.loads(CLAIMS.read_text()).get("correctness_exact"), "claims differ from traces"); return f"max|d|: {got}"
 
 
 def _night2():
@@ -174,10 +185,38 @@ def paging():
     return f"{got['adapters']} adapters, {got['loads']} loads all identical, {got['rerun_different']}/{got['rerun_alone']} reruns differ at a near-tie"
 
 
+def _divergence(mode):
+    """{run: counts against the same requests alone}, all in the same mode"""
+    runs, shas = {}, set()
+    for p in sorted((R / "divergence").glob(f"{mode}_*.jsonl")):
+        h, rows = trace.load(p); c = h["config"]; need(c["mode"] == mode and p.stem.startswith(f"{mode}_{c['run']}"), f"{p.name}: wrong label")
+        shas.add((c["prompts_sha"], json.dumps(c["adapter_sha"], sort_keys=True))); d = runs.setdefault(c["run"], {})
+        for r in rows[:-1]:
+            need(r["id"] not in d and len(r["tokens"]) == len(r["sha"]) == c["new_tokens"], f"{p.name}: request {r['id']} repeated or incomplete"); d[r["id"]] = r
+        if c["run"] == "stress": x = rows[-1]; need(x["preemptions"] > 0 and x["pool"]["evictions"] > 0, "the stress run did not preempt or evict")
+    need(len(shas) == 1, "runs used different prompts or adapters")
+    for run, d in runs.items(): need(sorted(d) == list(range({"alone2": 64, "padded": 128, "crowd": 128, "stress": 256}.get(run, 512))), f"{mode} {run}: requests missing")
+    alone = runs.pop("alone"); out = {k: divergence(alone, v) for k, v in sorted(runs.items()) if k != "crowd"}
+    if "crowd" in runs: out["padded_vs_crowd"] = divergence(runs["padded"], runs["crowd"])
+    return out
+
+
+@check
+def standard_divergence():
+    """standard mode: share of 512 answers that change with the batch, and whether the same run twice agrees"""
+    if not (R / "divergence").exists(): raise Pending
+    got = _divergence("standard"); need(got == json.loads(CLAIMS.read_text()).get("divergence_standard"), "claims differ from traces")
+    need(got["alone2"]["vectors_same_bits"] == got["alone2"]["vectors"], "the machine does not even agree with itself")
+    return ", ".join(f"{k} {v['answers_changed']}/{v['n']}" for k, v in got.items())
+
+
 @check
 def invariance():
-    """0 of N logit-hash mismatches, alone vs mixed-adapter batches of 2-64 (night 10)"""
-    raise Pending
+    """invariant mode: 0 logit vectors differ between alone and every batched run"""
+    if not list((R / "divergence").glob("invariant_*.jsonl")): raise Pending
+    got = _divergence("invariant"); need(got == json.loads(CLAIMS.read_text()).get("divergence_invariant"), "claims differ from traces")
+    for k, v in got.items(): need(v["vectors_same_bits"] == v["vectors"] and not v["texts64_changed"], f"{k}: {v['vectors'] - v['vectors_same_bits']} logit vectors differ")
+    return ", ".join(f"{k} 0/{v['vectors']} differ" for k, v in got.items())
 
 
 def _requests(k, h, reqs):
@@ -264,6 +303,32 @@ def pcie_model():
         out.append(f"{k} {'queue' if x['queue_builds'] else 'ok'}/{got[k]['ttft_p99']:.0f} ms")
     need(len(got) == len(out), "a setting was measured but not predicted"); need(got == json.loads(CLAIMS.read_text()).get("paging_sweep"), "claims differ from traces")
     return "predicted/measured p99: " + ", ".join(out)
+
+
+def _cost():
+    from invariant.load import zipf_adapters
+    names = sorted({r["adapter"] for r in trace.load(R / "engine/paging.jsonl")[1][:-1]}, key=lambda n: (n.startswith("syn"), n))[:28]; runs, shapes = {}, {}
+    for p in sorted((R / "cost").glob("*.jsonl")):
+        h, rows = trace.load(p, timed=True); c = h["config"]; k = p.stem; need(k == f"{c['mode']}_{c['what']}_{c['rep']}", f"{k}: wrong label")
+        if c["what"] == "step":
+            for r in rows: shapes.setdefault(r["shape"], {}).setdefault(c["mode"], []).extend(r["ms"])
+            continue
+        reqs = rows[:-1]; want = poisson_requests(_prompts(), c["rate"] or 1, c["n"], c["seed"]); zipf_adapters(want, names, 1.0, c["seed"]); need(len(reqs) == c["n"], f"{k}: requests missing")
+        for r, w in zip(reqs, want):
+            need((r["arrival"], r["adapter"], r["prompt"], r["max_new"]) == (w.arrival if c["rate"] else 0.0, w.adapter, len(w.prompt), w.max_new), f"{k}: request {r['rid']} is not from the seed")
+            need(len(r["tokens"]) == len(r["times"]) == r["max_new"], f"{k}: request {r['rid']} lost tokens")
+        need(rows[-1]["free_at_end"] == c["blocks"], f"{k}: KV blocks leaked"); runs[k] = summarize(reqs)
+    cap = {m: [runs[f"{m}_full_{i}"]["tok_s"] for i in (0, 1)] for m in ("standard", "paged", "invariant")}; best = max(("standard", "paged"), key=lambda m: sum(cap[m]))
+    return {"tok_s": cap, "fastest_not_invariant": best, "throughput_pct": round(100 * sum(cap["invariant"]) / sum(cap[best]), 1), "rate6": {m: runs[f"{m}_rate6_0"] for m in cap},
+            "step_ms": {s: {m: round(statistics.median(v), 1) for m, v in d.items()} for s, d in shapes.items()}}
+
+
+@check
+def cost_of_invariance():
+    """Y%: throughput of invariant mode against the FASTEST mode without the guarantee, same saturating traffic, two runs each"""
+    if not (R / "cost").exists(): raise Pending
+    got = _cost(); need(got == json.loads(CLAIMS.read_text()).get("cost"), "claims differ from traces")
+    return f"{got['throughput_pct']}% of the fastest other mode ({got['fastest_not_invariant']}); tok/s {got['tok_s']}"
 
 
 def live():

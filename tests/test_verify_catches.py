@@ -52,3 +52,10 @@ def test_benchmark_easier_load_for_us(repo):
 def test_adapter_error_over_the_limit(repo):
     rel = "results/engine/adapters.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[60]); assert d["config"] == "fp32_alone"
     d["max_abs"] = 0.02; L[60] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "FAIL    adapters_vs_merged" in run(repo).stdout
+def test_one_changed_logit_hash(repo):
+    """One vector of 118,784 differs, and the manifest is fixed up."""
+    rel = "results/divergence/invariant_batch64.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[60]); d["sha"][5] = "0" * 24
+    L[60] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "FAIL    invariance" in run(repo).stdout
+def test_stress_run_without_stress(repo):
+    rel = "results/divergence/invariant_stress.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[-2]); assert d["preemptions"] > 0
+    d["preemptions"] = 0; L[-2] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "did not preempt" in run(repo).stdout
