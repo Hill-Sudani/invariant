@@ -6,6 +6,8 @@ A multi-adapter LoRA serving engine for one 4 GB laptop GPU, with a mode where a
 
 Read [docs/PRD.md](docs/PRD.md) for the design, the reasons behind it, prior work, and what is and isn't new.
 
+New to the ideas? Start with [docs/LEARNING.md](docs/LEARNING.md), which explains each step in plain language.
+
 ## Run
 
 From Windows, using WSL2 Ubuntu 24.04. Nothing is installed system-wide.
