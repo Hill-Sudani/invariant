@@ -1,0 +1,6 @@
+# Traces are hashed byte for byte, so git must never rewrite their line endings.
+*.jsonl -text
+*.json -text
+*.sh text eol=lf
+scripts/zigcc text eol=lf
+scripts/get_headers.sh text eol=lf

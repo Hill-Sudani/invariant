@@ -1,0 +1,125 @@
+"""Recompute every published number from raw traces. Exit code 0 only if all checks pass.
+
+    python verify.py           # stdlib only, seconds, no GPU needed
+    python verify.py --live    # also re-runs part of the fp32 reference on the GPU and compares bits
+
+Checks whose data does not exist yet print PENDING and are never counted as passes.
+"""
+import json, sys
+from pathlib import Path
+from invariant import trace
+
+R = trace.ROOT / "results"
+CLAIMS = R / "claims.json"      # the numbers README/PRD quote; each must equal what is recomputed here
+CHECKS = []
+
+
+def check(f): CHECKS.append(f); return f
+class Pending(Exception): pass
+
+
+def need(cond, msg):
+    if not cond: raise AssertionError(msg)
+
+
+@check
+def manifest():
+    """every file in the manifest has the recorded SHA-256, and every trace is in the manifest"""
+    m = json.loads(trace.MANIFEST.read_text())
+    for rel, want in m.items():
+        need((trace.ROOT / rel).exists(), f"{rel} is missing")
+        need(trace.sha256_file(trace.ROOT / rel) == want, f"{rel} does not match its recorded hash")
+    for p in R.rglob("*.jsonl"):
+        need(p.relative_to(trace.ROOT).as_posix() in m, f"{p.name} is not registered")
+    return f"{len(m)} files"
+
+
+@check
+def reference():
+    """fp32 reference is complete and self-consistent"""
+    h, rows = trace.load(R / "reference/fp32.jsonl"); n = h["config"]["new_tokens"]
+    need([r["id"] for r in rows] == list(range(64)), "expected prompts 0..63 in order")
+    for r in rows:
+        need(len(r["tokens"]) == len(r["margins"]) == len(r["logit_sha"]) == n, f"prompt {r['id']} has the wrong length")
+        need(min(r["margins"]) >= 0, "negative top-1 margin")
+    return f"{len(rows)} prompts x {n} tokens"
+
+
+@check
+def precision():
+    """fp16/bf16 agreement with fp32, recomputed from per-prompt rows"""
+    _, rows = trace.load(R / "reference/precision.jsonl"); c = json.loads(CLAIMS.read_text())["precision"]; out = []
+    for d in ("fp16", "bf16"):
+        s = [r for r in rows if r["dtype"] == d]
+        got = {"agree": sum(r["argmax_agree"] for r in s), "positions": sum(r["positions"] for r in s),
+               "nonfinite": sum(r["nonfinite_positions"] for r in s)}
+        need(got == c[d], f"{d}: claimed {c[d]}, recomputed {got}"); out.append(f"{d} {got['agree']}/{got['positions']}")
+    return ", ".join(out)
+
+
+@check
+def kernel_probe():
+    """stock matmul varies with batch size, the fixed-tile kernel does not (probe data, not the engine)"""
+    rows = json.loads((R / "probes/gemm_invariance.json").read_text())["rows"]
+    c = json.loads(CLAIMS.read_text())["gemm_probe"]; got = {}
+    for impl in ("torch", "triton_fixed"):
+        s = [r for r in rows if r["impl"] == impl]
+        for r in s: need(sum(r["mismatch_by_M"].values()) == r["mismatch"], f"{r['shape']}: totals disagree")
+        got[impl] = [sum(r["mismatch"] for r in s), sum(r["total"] for r in s)]
+    need(got == c, f"claimed {c}, recomputed {got}"); need(got["triton_fixed"][0] == 0, "fixed-tile kernel is not invariant")
+    return f"torch {got['torch'][0]}/{got['torch'][1]}, fixed {got['triton_fixed'][0]}/{got['triton_fixed'][1]}"
+
+
+@check
+def adapters_vs_merged():
+    """real adapters match a merged-weight fp32 reference (night 6)"""
+    raise Pending
+
+
+@check
+def invariance():
+    """0 of N logit-hash mismatches, alone vs mixed-adapter batches of 2-64 (night 10)"""
+    raise Pending
+
+
+@check
+def serving_metrics():
+    """TTFT, TPOT, p50, p99, throughput recomputed from request traces (nights 4-7)"""
+    raise Pending
+
+
+@check
+def pcie_model():
+    """predicted paging knee vs measured (night 7)"""
+    raise Pending
+
+
+def live():
+    """re-run 4 reference prompts in fp32 on this GPU; logits must match bit for bit"""
+    import torch
+    from transformers import AutoModelForCausalLM
+    m = AutoModelForCausalLM.from_pretrained("models/qwen2.5-0.5b-instruct", dtype=torch.float32, attn_implementation="sdpa").cuda().eval()
+    _, rows = trace.load(R / "reference/fp32.jsonl"); n = 0
+    with torch.inference_mode():
+        for r in rows[:4]:
+            past, x = None, torch.tensor([r["prompt_tokens"]], device="cuda")
+            for t, s in zip(r["tokens"], r["logit_sha"]):
+                o = m(input_ids=x, past_key_values=past, use_cache=True); past = o.past_key_values
+                l = o.logits[0, -1].float()
+                need(trace.tensor_sha(l) == s and int(l.argmax()) == t, f"prompt {r['id']} token {n % 64} differs"); n += 1
+                x = torch.tensor([[t]], device="cuda")
+    return f"{n} logit vectors identical"
+
+
+def main(argv):
+    fails = 0
+    for f in CHECKS + ([live] if "--live" in argv else []):
+        try: s, d = "PASS", f()
+        except Pending: s, d = "PENDING", "no data yet"
+        except Exception as e: s, d, fails = "FAIL", f"{type(e).__name__}: {e}", fails + 1
+        print(f"{s:8s}{f.__name__:20s}{d}\n        {f.__doc__}")
+    print("RESULT:", "FAIL" if fails else "OK (pending checks are not passes)"); return bool(fails)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

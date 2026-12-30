@@ -1,0 +1,191 @@
+# Invariant: PRD
+
+Version 1, 2026-12-29. Status: night 1 done, nights 2-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+
+## 1. What it is
+
+A serving engine for many LoRA adapters of one small model (Qwen2.5-0.5B-Instruct, fp16) on one 4 GB laptop GPU. It has two modes:
+
+- **Standard mode**: normal fast kernels. A request's output can change depending on what else is in the batch.
+- **Invariant mode**: a request's logits are bit-for-bit identical whether it runs alone or beside 63 other requests using other adapters.
+
+**Who would want this:** anyone who needs to compare, audit or replay model outputs: evaluation runs, guardrail decisions, RL rollouts, debugging one tenant's complaint without recreating everyone else's traffic.
+
+### Headline template
+
+> 256 LoRA adapters (8 trained, 248 synthetic) served from one 4 GB laptop GPU. Standard fp16 batching changed X% of greedy outputs. Invariant mode changed 0 of N, at Y% of standard throughput.
+
+This replaces "256 fine-tuned models". Only about 8 will be fine-tuned, so the original wording would be false in the one line everyone reads.
+
+### Not goals
+
+Beating vLLM on speed, multi-GPU, other model families, a public deployment, beam search, quantization. Identical bits on *different* GPUs or library versions is also not claimed.
+
+## 2. What the research found
+
+| Source | What it says | What it means here |
+|---|---|---|
+| [Same Command, Different Answer](https://neurips.cc/virtual/2026/171257) (Z. G. Wang, [OpenReview](https://openreview.net/forum?id=KqQzNXZ62T)) | In vLLM at concurrency one, the base model gave 1 distinct hash in 24 runs and the LoRA path gave 24. Batch-invariant kernels fixed it at about 3x the cost. | **It exists and the numbers are right, but it is a poster at the SLM-Agents *workshop*, not a main-conference paper.** Cite it that way. I read the abstract only; the PDF is behind a browser check. |
+| [Reproducible LoRA Inference Through Deterministic Split-K Reduction](https://arxiv.org/abs/2611.10334) (Nov 2026) | Finds the cause: vLLM's LoRA shrink adds partial sums with atomics in whatever order they finish. A fixed-order kernel makes repeat runs identical at 1.69% average overhead. **But outputs still changed in 39.06% of comparisons when batch size changed.** | The best motivation for this project. Fixing the LoRA kernel gives repeatability, not batch invariance. The authors list the rest as unsolved. |
+| [vLLM batch invariance docs](https://docs.vllm.ai/en/latest/features/batch_invariance/) and source (main, 2026-12-29) | Beta mode. Supports compute capability 8.0+, lists Qwen2.5-0.5B-Instruct as tested, and now sums LoRA shrink in 8 fixed chunks. | **vLLM already offers this property.** We must not imply otherwise. |
+| vLLM `lora/ops/triton_ops/utils.py` | Default shrink uses split-K 64 for batches under 128 tokens and 8 otherwise. | Stock LoRA has two separate faults: random order (run to run) and a split that depends on batch size. |
+| [Defeating Nondeterminism in LLM Inference](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/) (Thinking Machines, 2025) | Names the three operations to fix: RMSNorm, matmul, attention. For attention, fix the split *size*, not the split *count*. | The base recipe for our kernels. |
+| [PagedAttention](https://arxiv.org/abs/2309.06180), [Orca](https://www.usenix.org/conference/osdi22/presentation/yu), [S-LoRA](https://arxiv.org/abs/2311.03285), [Punica](https://arxiv.org/abs/2310.18547) | Paged KV, continuous batching, adapter paging, batched LoRA. | All credited. None of these is our idea. |
+
+### What is honestly ours
+
+1. The combination on a 4 GB consumer card, with the adapter pool actually forced to page.
+2. Invariance tested through the scheduler: across mixed adapters, preemption, and adapter eviction and reload, not only across batch size.
+3. A paging cost model, written down before the measurement.
+4. A proof package where anyone can recompute every number.
+
+"First batch-invariant LoRA serving" would be false. "I built and proved it from scratch on a laptop, and measured what it costs" is true.
+
+## 3. Definition of "invariant"
+
+Every request's fp32 logit vector, at every generated token, has the same SHA-256 under all of these:
+
+| Property | What may change | Failure it catches |
+|---|---|---|
+| I1 repeat | nothing; run it again | atomic adds finishing in random order |
+| I2 batch | batch size 1-64 | kernels that switch strategy by shape |
+| I3 position | the request's row in the batch | work split unevenly across rows |
+| I4 history | prefill vs decode, chunked prefill, preempt and recompute | cached and new tokens summed separately |
+| I5 paging | GPU slot, eviction and reload, neighbours' adapters | stale or wrong adapter |
+
+Scope: same GPU, driver, library versions and mode. Greedy decoding first; sampling later with a per-request seed. **I4 is needed, not optional:** preemption by recompute runs tokens through prefill that first ran through decode. If those differ by one bit, invariance breaks exactly when memory is tight.
+
+Invariant does not mean correct. A wrong kernel can be perfectly invariant. So correctness is tested separately, against an fp32 reference with a tolerance.
+
+## 4. Night 1 measurements
+
+All **measured** on the RTX 3050 Laptop, WSL2, torch 2.14.0, Triton 3.8.0. Kernel tests use random data in the model's real shapes. They are not engine results.
+
+| Question | Result | Decision |
+|---|---|---|
+| Does batch shape change fp16 matmul bits here? | Yes: 1272 of 2016 comparisons, 6 of 7 shapes | the problem is real on this card |
+| Does one fixed-tile Triton kernel fix it? | 0 of 2016 | nights 9-10 are feasible |
+| Is "never use batch size 1" enough? | No: up to 5 bit patterns remain among batches of 2 or more | custom kernels are justified |
+| Does row position matter? | Not in any case tested | always padding to 64 is a valid alternative, so it becomes a baseline |
+| Is stock matmul repeatable at a fixed shape? | Yes, in every case tested | I1 and I2 are different problems |
+| fp16 or bf16? | argmax matches fp32 at 4090/4096 (fp16) and 4025/4096 (bf16); no overflow in either | fp16 |
+| Can WSL2 pin enough RAM? | 5 GB pinned with no error | 256 adapters (4.5 GB) are possible |
+| Cost of loading one adapter (17.6 MB) | 3.5 ms median, 5.1 GB/s | see the paging risk below |
+| VRAM free to CUDA | 3,441 MB of 4,294 MB | budget below |
+
+Kernel timings were also recorded, but in one short run with clocks not held steady. They are not used for any claim.
+
+## 5. Architecture
+
+```
+client --SSE--> FastAPI --> queue --> scheduler --> model runner --> sampler --> stream
+                                        |  |             |
+                             KV block manager      kernels: standard | invariant
+                                        |
+                              adapter pool (GPU slots) <--PCIe-- pinned host RAM (256)
+```
+
+One engine thread owns the GPU. The API talks to it only through queues, so there are no locks around GPU state.
+
+### VRAM budget (decimal MB)
+
+| Item | MB | Basis |
+|---|---|---|
+| Weights, fp16 | ~990 | 494 M parameters x 2 bytes |
+| KV cache | 1,000 | 12,288 bytes per token = 24 layers x 2 x 2 heads x 64 x 2 bytes, so ~81,000 tokens |
+| Adapter pool | 493 | 28 slots x 17.6 MB |
+| Activations, scratch, allocator slack | ~600 | estimate |
+| Left over | ~350 | safety margin |
+
+Adapter size checked by hand: rank 16 on all 7 linear layers is 366,592 parameters per layer, x 24 layers x 2 bytes = **17.6 MB**.
+
+## 6. Design decisions and why
+
+| # | Decision | Why | Rejected option |
+|---|---|---|---|
+| D1 | Own model code, loading HF weights | need control over every reduction and the KV layout | patching HF or vLLM: hard to explain, and it isn't your engine |
+| D2 | Instruct version of the model | vLLM lists this exact model as tested in its invariant mode, so a comparison is fair; chat works. Same shapes as base | base model |
+| D3 | fp16 | closer to fp32 than bf16 here (measured) and no overflow seen | bf16 |
+| D4 | KV blocks of 16 tokens to start, then sweep 8-64 | average waste is half a block per request; small blocks mean longer tables | one contiguous buffer per request: wastes the reserved tail |
+| D5 | Preempt by recompute | simple, and the prefix is short; swapping competes with adapters for the same PCIe link | swap KV to host |
+| D6 | Cap distinct adapters per step at the slot count (28) | a step cannot run an adapter that isn't loaded. **So a 64-request batch can mix at most 28 adapters, not 64** | unlimited mixing |
+| D7 | Fixed-size adapter slots, LRU, pinned while in use, prefetch from the queue | equal sizes mean no fragmentation; pinning stops evicting an adapter mid-step | variable allocation |
+| D8 | One tile configuration for all batch sizes, no split-K on base matmuls | each output element is summed in the same order at any batch size | tuned per shape: faster but changes bits |
+| D9 | LoRA shrink in fixed K chunks, added in fixed order | keeps some parallelism; same approach as vLLM and arXiv 2611.10334 | atomics (random order) |
+| D10 | Attention split into fixed-*size* KV chunks at absolute positions; write new KV before attending | token 1000 sums the same chunks whether 0 or 999 tokens were cached. Gives I4 | fixed *count* of splits: chunk edges move as the sequence grows |
+| D11 | Sum base + LoRA in fp32, round to fp16 once | one rounding point to reason about | round each part, then add |
+| D12 | Hash logits, not text | text can match by luck while logits differ | compare strings |
+| D13 | Raw traces plus SHA-256 manifest; claims in `claims.json` | a claim that doesn't match its trace fails `verify.py` | numbers typed into the README |
+| D14 | Hard cap on GPU memory | your QLoRA project showed Windows silently paging VRAM to RAM, a 41x slowdown. A real out-of-memory error is better | trusting the driver |
+
+## 7. Experiments
+
+**Baselines:** Hugging Face static batching; PEFT adapter swapping; our standard mode; **our standard kernels always padded to 64 rows** (the cheap way to get I2, so invariant mode must be compared with it).
+
+**Load:** Poisson arrivals, Zipf adapter popularity, fixed seeds. Report TTFT, TPOT, p50, p99, throughput.
+
+**Divergence (X%):** same prompt alone vs in mixed batches. At least 512 prompts with a 95% interval; 64 prompts would give about +/-12 points. Report both "any logit differs" and "text differs", because the first will be much larger.
+
+**Paging model, written before measuring:** `added TTFT = misses ahead of the request x 17.6 MB / measured bandwidth`. Two possible knees: (a) distinct active adapters exceed 28 slots, (b) loading time per step exceeds compute time per step.
+> **Risk:** at 3.5 ms per load, one miss may be small next to a decode step (guess: 15-30 ms). The honest result may be "paging barely hurts p99 until the pool thrashes". That is still a result. We don't tune the setup to manufacture a knee.
+
+**vLLM reproduction:** Kaggle T4, version pinned. Default LoRA shrink on main is still atomic, so the effect should reproduce, but whether current vLLM runs well on a T4 is unchecked. vLLM's invariant mode on the 3050 is tried last and reported "not measured" if it won't fit.
+
+## 8. verify.py
+
+Runs without a GPU, from stored traces. Working now: manifest hashes, reference completeness, precision counts, kernel probe counts, and `--live` (re-runs reference prompts and compares bits). Pending: adapters vs merged weights, invariance, serving metrics, paging model. Pending checks print PENDING and never count as passes.
+
+Six tampering tests pass now, including changing a trace *and* fixing its hash. Engine bugs to inject on night 11: wrong block-table index, KV slot off by one, wrong adapter row, split-K turned back on, stale LRU entry, evicting an adapter in use, missing LoRA scale, wrong position after preemption, chunk edges relative instead of absolute, swapped merge order.
+
+## 9. Schedule and gates
+
+| Night | Work | Done when |
+|---|---|---|
+| 1 (done) | environment, references, trace format, verify skeleton, kernel go/no-go | all of section 4 |
+| 2 | own model code, paged KV | logits within tolerance of fp32; tokens match except at near-ties |
+| 3 | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
+| 4 | API, metrics, HF baseline | first latency vs throughput curve |
+| 5 | mixed-adapter LoRA | matches merged fp32 weights |
+| 6 | 8 real adapters, 248 synthetic, LRU pool | 256 servable |
+| 7 | PEFT baseline, Zipf sweep, paging model | prediction vs measurement |
+| 8 | divergence study | X% with an interval |
+| 9 | invariant RMSNorm, matmul, LoRA | kernel-level hashes match |
+| 10 | invariant attention, I1-I5, cost | 0 of N, and Y% |
+| 11 | injected bugs, vLLM on Kaggle | every bug caught |
+| 12 | README, plots | ready to show |
+
+**Cut lines:** nights 9-10 slip: ship invariance for the LoRA path only, and say that it does *not* give invariant outputs, since arXiv 2611.10334 shows LoRA-only is not enough. Night 6 slips: 64 adapters, smaller pool.
+
+**Training note:** the QLoRA repo's local script targets GPT-2 and its Qwen code is a Colab notebook, so night 6 needs a small training script for the 0.5B model.
+
+## 10. Risks
+
+| Risk | State | Plan |
+|---|---|---|
+| Host RAM: 16 GB total, 1.7 GB was free, 256 adapters need 4.5 GB | **open** | close apps for runs, or use 128 |
+| WSL disk is on C:, which is nearly full | **open** | needs a decision; the current venv on D: works but is very slow to import |
+| Kernel launch overhead dominates small batches | likely | fuse Q, K, V shrink; report cost by batch size, not one number |
+| 60 W cap and heat skew timings | managed | log temperature and clocks in every trace, alternate the run order |
+| Someone says "vLLM already does this" | certain | agree, then show section 2 |
+
+## 11. Interview questions to be ready for
+
+1. **Why does batch size change the answer?** Float addition isn't associative. Libraries choose a different summing strategy for different shapes, so the rounding differs.
+2. **What's the difference between deterministic and batch-invariant?** Deterministic: same shapes, same bits. Invariant: same bits even when the shapes change. On this GPU stock matmul passed the first and failed the second.
+3. **Isn't `torch.use_deterministic_algorithms` enough?** No, it only covers the first kind.
+4. **Why not just pad every batch to 64?** It works for matmul here. It wastes compute at low load and doesn't handle prefill lengths or attention history. We measure it.
+5. **What is split-K, and why is it worse for LoRA?** It splits one dot product across thread blocks. LoRA shrink outputs only 16 columns, so there's little other parallelism and libraries lean on split-K.
+6. **Why fixed-size attention chunks, not a fixed count?** With a fixed count, chunk edges move as the sequence grows, so the order changes.
+7. **Why does preemption threaten invariance?** Recompute sends decoded tokens through prefill. Both paths must give the same bits.
+8. **How big is the KV cache per token?** 12,288 bytes. Derive it.
+9. **Why page it, and why that block size?** Same reasons as virtual memory. Show the sweep.
+10. **Why not merge adapters into the weights?** Each merged copy is ~1 GB, and one batch couldn't mix adapters.
+11. **How big is an adapter?** Derive 17.6 MB.
+12. **What if a batch needs more adapters than slots?** It can't run. The scheduler caps it at 28.
+13. **How many adapters are real?** About 8. Synthetic ones cost the same bytes and FLOPs but say nothing about quality.
+14. **What did invariance cost, and where?** Night 10.
+15. **How do you know it isn't consistently wrong?** Separate fp32 correctness test.
+16. **Doesn't vLLM do this?** Yes, in beta. Explain what you built, what you measured, and where vLLM wins.
+17. **Why fp16 when bf16 has more range?** Measured: closer to fp32 on this model, no overflow.
+18. **What isn't guaranteed?** Other GPUs, drivers or library versions.
+19. **How much of this did you write?** Built with Claude Code. Be ready to draw any part from memory.

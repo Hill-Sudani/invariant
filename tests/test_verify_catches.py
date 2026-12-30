@@ -1,0 +1,37 @@
+"""Injected faults: verify.py must fail when the evidence or a claim is altered. Works on a temp copy."""
+import json, shutil, subprocess, sys
+from pathlib import Path
+import pytest
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def repo(tmp_path):
+    for d in ("invariant", "results"): shutil.copytree(ROOT / d, tmp_path / d, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(ROOT / "verify.py", tmp_path); return tmp_path
+
+
+def run(repo): return subprocess.run([sys.executable, "verify.py"], cwd=repo, capture_output=True, text=True)
+def edit(p, a, b):
+    s = p.read_bytes(); assert a in s; p.write_bytes(s.replace(a, b, 1))
+def rehash(repo, rel):      # a careful cheat: change the data AND fix up its hash
+    sys.path.insert(0, str(repo)); import hashlib
+    m = repo / "results/MANIFEST.json"; d = json.loads(m.read_text()); d[rel] = hashlib.sha256((repo / rel).read_bytes()).hexdigest(); m.write_text(json.dumps(d))
+
+
+def test_clean_passes(repo): assert run(repo).returncode == 0, run(repo).stdout
+def test_edited_trace(repo):
+    edit(repo / "results/reference/precision.jsonl", b'"argmax_agree": 64', b'"argmax_agree": 63'); r = run(repo)
+    assert r.returncode == 1 and "FAIL    manifest" in r.stdout
+def test_edited_trace_with_fixed_hash(repo):
+    rel = "results/reference/precision.jsonl"
+    edit(repo / rel, b'"argmax_agree": 64', b'"argmax_agree": 63'); rehash(repo, rel); r = run(repo)
+    assert "PASS    manifest" in r.stdout and "FAIL    precision" in r.stdout
+def test_inflated_claim(repo):
+    p = repo / "results/claims.json"; c = json.loads(p.read_text()); c["precision"]["fp16"]["agree"] += 1; p.write_text(json.dumps(c)); rehash(repo, "results/claims.json")
+    assert "FAIL    precision" in run(repo).stdout
+def test_deleted_trace(repo): (repo / "results/reference/fp32.jsonl").unlink(); assert run(repo).returncode == 1
+def test_unregistered_trace(repo): (repo / "results/extra.jsonl").write_text("{}\n"); assert "not registered" in run(repo).stdout
+def test_truncated_trace_with_fixed_hash(repo):
+    rel = "results/reference/fp32.jsonl"; p = repo / rel; p.write_bytes(b"".join(p.read_bytes().splitlines(True)[:-1])); rehash(repo, rel)
+    assert "truncated" in run(repo).stdout

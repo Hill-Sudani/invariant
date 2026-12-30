@@ -1,0 +1,8 @@
+{
+ "results/claims.json": "855e6ae8bd458170789d92e2c22c8d89103d7ce85bfc21e4ac37a76ddb63ffde",
+ "results/probes/gemm_invariance.json": "cdfa0aaeb55507d00eed20ba64464ecb89f7df8ad658a22a868ca0e2c52dbd27",
+ "results/probes/hash_classes.json": "d49048524bb459ee0aa5dc1fcfcfabc218f49aafc9ef340654021333e9462b99",
+ "results/probes/pinned.json": "a5672b258863b8b62f902daaf37c04fe1f1421dab9d850cbd2e9010aa126478c",
+ "results/reference/fp32.jsonl": "312846a223c91070a1156d296971a41ec5ec0d71cd16e7b42133c4ffb51e31e2",
+ "results/reference/precision.jsonl": "187819be75800f6f09450301ac74337ed2727cae235466e9c96a6e20a7d5cf3e"
+}

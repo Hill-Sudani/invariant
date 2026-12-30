@@ -1,0 +1,12 @@
+# Pinned. torch 2.14.0 is also what vLLM 0.36.0 requires, which keeps any later comparison on one version.
+torch==2.14.0
+transformers==5.18.0
+peft
+safetensors
+numpy
+fastapi
+uvicorn
+httpx
+matplotlib
+pytest
+ziglang            # C compiler as a wheel: Triton needs one, and this avoids a system-wide gcc install

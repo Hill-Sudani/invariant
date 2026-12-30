@@ -1,0 +1,24 @@
+{
+ "precision": {
+  "fp16": {
+   "agree": 4090,
+   "positions": 4096,
+   "nonfinite": 0
+  },
+  "bf16": {
+   "agree": 4025,
+   "positions": 4096,
+   "nonfinite": 0
+  }
+ },
+ "gemm_probe": {
+  "torch": [
+   1272,
+   2016
+  ],
+  "triton_fixed": [
+   0,
+   2016
+  ]
+ }
+}

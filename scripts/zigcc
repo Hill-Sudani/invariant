@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# gcc stand-in that lives in the venv (pip package "ziglang"). ReleaseFast-style flags; no UB traps.
+exec python -m ziglang cc -fno-sanitize=undefined "$@"

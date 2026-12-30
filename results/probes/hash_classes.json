@@ -1,0 +1,254 @@
+[
+ {
+  "dtype": "torch.float16",
+  "shape": "attn_q/o",
+  "impl": "torch",
+  "classes_all": 3,
+  "classes_M_ge_2": 2,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "attn_q/o",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "attn_k/v",
+  "impl": "torch",
+  "classes_all": 3,
+  "classes_M_ge_2": 2,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "attn_k/v",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "mlp_up/gate",
+  "impl": "torch",
+  "classes_all": 4,
+  "classes_M_ge_2": 3,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "mlp_up/gate",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "mlp_down",
+  "impl": "torch",
+  "classes_all": 6,
+  "classes_M_ge_2": 5,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "mlp_down",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "lora_shrink",
+  "impl": "torch",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "lora_shrink",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "lora_shrink_down",
+  "impl": "torch",
+  "classes_all": 4,
+  "classes_M_ge_2": 4,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "lora_shrink_down",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "lora_expand_up",
+  "impl": "torch",
+  "classes_all": 2,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.float16",
+  "shape": "lora_expand_up",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "attn_q/o",
+  "impl": "torch",
+  "classes_all": 2,
+  "classes_M_ge_2": 2,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "attn_q/o",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "attn_k/v",
+  "impl": "torch",
+  "classes_all": 3,
+  "classes_M_ge_2": 3,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "attn_k/v",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "mlp_up/gate",
+  "impl": "torch",
+  "classes_all": 4,
+  "classes_M_ge_2": 3,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "mlp_up/gate",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "mlp_down",
+  "impl": "torch",
+  "classes_all": 6,
+  "classes_M_ge_2": 5,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "mlp_down",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "lora_shrink",
+  "impl": "torch",
+  "classes_all": 3,
+  "classes_M_ge_2": 3,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "lora_shrink",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "lora_shrink_down",
+  "impl": "torch",
+  "classes_all": 4,
+  "classes_M_ge_2": 4,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "lora_shrink_down",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "lora_expand_up",
+  "impl": "torch",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ },
+ {
+  "dtype": "torch.bfloat16",
+  "shape": "lora_expand_up",
+  "impl": "triton_fixed",
+  "classes_all": 1,
+  "classes_M_ge_2": 1,
+  "position_dependent_M": [],
+  "rerun_stable": true
+ }
+]
