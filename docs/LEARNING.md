@@ -290,6 +290,89 @@ My checking script kept every logit in memory, reached 7.5 GB, and Linux killed 
 
 ---
 
+## Step 7: The scheduler (continuous batching)
+
+### What was done and why
+Real users arrive at random moments and want answers of different lengths. The scheduler decides, before every single step, who runs.
+
+### The core idea
+**Static batching** waits for a group, runs it, and everyone waits for the slowest. **Continuous batching** lets people get on and off at every stop.
+
+```
+Static:                          Continuous:
+A ████                           A ████
+B ██████████                     B ██████████
+C ███.......  (seat empty)       C ███D███████      D takes C's place at once
+D           ███████              E     █████
+   D waits for B to finish
+```
+
+**Analogy:** a shuttle that leaves only when the whole group is done, against a moving walkway.
+
+### One idea carries the file
+A request is just a list of tokens, plus a count of how many are cached.
+
+```
+tokens:  [ prompt ............ | generated ... ]
+cached:  [#############]                            feed what is not cached yet
+
+many uncached  -> prefill
+one uncached   -> decode
+back to zero   -> recompute after preemption
+```
+
+All three are the same operation. There is no special recovery code, so there is none to get wrong.
+
+### Each step, in order
+1. **Decodes first**, oldest first. A stream that has started shouldn't stall.
+2. **Continue** half-loaded prompts, in chunks.
+3. **Admit** new requests in arrival order, if the whole prompt fits.
+
+A step is capped at 1024 tokens, so one long prompt can't freeze everyone.
+
+### When memory runs out: preemption
+The **newest** request is pushed out: its KV is deleted, its generated words are kept, and it goes to the front of the queue to be recomputed. Newest, because it has the least work to lose. The oldest is never pushed out, so someone always finishes.
+
+### Results (base model, standard mode, 120 requests per run)
+
+| Requests per second | TTFT p50 | TTFT p99 | TPOT p50 | Tokens per second |
+|---|---|---|---|---|
+| 1 | 63 ms | 144 ms | 40 ms | 80 |
+| 2 | 64 ms | 143 ms | 40 ms | 151 |
+| 4 | 76 ms | 190 ms | 47 ms | 283 |
+| 8 | 180 ms | 1373 ms | 103 ms | 416 |
+| 4, small KV cache | 1276 ms | 3793 ms | 44 ms | 257 |
+
+- **TTFT** = time to first token, how long you stare at a blank screen. **TPOT** = time per token after that.
+- **p50** is the typical request; **p99** is close to the worst. With 120 requests, p99 is the second slowest, so treat it as rough.
+- At 8 per second it hits the 64-request limit and a queue forms. p99 jumps long before p50 looks bad. That is why people watch p99.
+- The small-cache run preempted only once. The admission rule makes requests **wait** instead of letting them in and throwing them out.
+
+### Choices
+| Choice | Why | Rejected |
+|---|---|---|
+| Recompute after preemption | simple, no second memory system | copying KV to host RAM, which would compete with adapters for the same PCIe link |
+| Admit only if the whole prompt fits | avoids admitting someone just to evict them | admit greedily |
+| Refuse impossible requests at the door | they would be preempted forever | fail later |
+| Load that never waits for the server | a slow server must build a queue. Waiting politely would hide the slowness | send the next request after the last one finishes |
+
+### How it was tested
+A **fake model** stores token ids in the KV slots and predicts from what it reads back. If the scheduler loses, repeats or misplaces one token, the output changes. It runs 48 random traffic patterns in seconds, plus three planted bugs, all caught. The real model is also squeezed into a tiny cache and must still give the reference answers.
+
+### Read, in this order
+1. `invariant/scheduler.py`: the comment at the top, then `plan()` and its three numbered parts, then `commit()`.
+2. `invariant/load.py`: `drive()`.
+3. `tests/test_scheduler.py`: `FakeModel` and `simulate()`.
+
+### Interview questions
+1. **Static vs continuous batching?** Static waits for the slowest member. Continuous fills a free place at the next step. (Orca introduced it.)
+2. **Who do you preempt, and why?** The newest. Least work lost, and the oldest always finishes, so there's no livelock.
+3. **What happens to words already sent to the user?** They're kept. Only the KV cache is rebuilt.
+4. **Why does preemption matter for invariance?** Recompute feeds in one go tokens that first went one at a time. Other shapes mean other rounding, unless the kernels are invariant.
+5. **What is an open-loop load test?** Arrivals follow a fixed schedule whatever the server does. Otherwise a slow server gets less traffic and looks better than it is.
+
+---
+
 ## Can you explain it?
 Close the file and try these aloud:
 1. Why (2048 + 1) + 1 gives 2048 in fp16.
@@ -298,4 +381,4 @@ Close the file and try these aloud:
 4. Why we need an answer key as well as the bit-for-bit test.
 5. Where position 20 lives if the block table is [7, 2, 9] and blocks hold 16 tokens.
 
-**Next: step 7, the scheduler that lets requests join and leave the batch at every step.**
+**Next: step 8, the streaming API and the Hugging Face baseline.**

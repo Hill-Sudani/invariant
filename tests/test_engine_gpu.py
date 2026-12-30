@@ -61,3 +61,18 @@ def planted(monkeypatch, name):
 @pytest.mark.parametrize("bug", ["kv slot off by one", "position off by one", "mask lets one future token in", "wrong block-table entry"])
 def test_planted_bug_is_caught(m, rows, truth, monkeypatch, bug):
     planted(monkeypatch, bug); assert worst(replay(m, rows, 16), truth) > LIMIT
+
+
+def test_forced_preemption_keeps_the_answers(m, rows):
+    """Real model, cache too small for everyone: recomputed requests must still produce the reference text."""
+    from invariant.kv import BlockManager
+    from invariant.scheduler import Engine, Request
+    old = m.mgr
+    try:
+        m.mgr = BlockManager(14, 16); e = Engine(m, max_tokens=64)
+        reqs = [Request(r["id"], r["prompt_tokens"], 64) for r in rows]
+        for r in reqs: e.sched.submit(r)
+        while e.busy(): e.step(lambda: 0)
+        assert e.sched.preemptions > 0, "the test did not force a preemption"
+        for q, r in zip(reqs, rows): assert q.out == r["tokens"]
+    finally: m.mgr = old

@@ -2,7 +2,7 @@
 
 A multi-adapter LoRA serving engine for one 4 GB laptop GPU, with a mode where a request's logits are bit-for-bit identical no matter what else is in the batch.
 
-**Status: night 2 of 12. There is no serving engine yet.** Working: our own Qwen2.5 forward pass over a paged KV cache, checked against Hugging Face, plus fp32 references, hashed traces, `verify.py`, and a kernel test showing the approach works on this GPU.
+**Status: night 3 of 12.** Working: our own Qwen2.5 forward pass over a paged KV cache, checked against Hugging Face; continuous batching with recompute preemption; Poisson load runs. Not built yet: HTTP API, adapters, invariant mode.
 
 Read [docs/PRD.md](docs/PRD.md) for the design, the reasons behind it, prior work, and what is and isn't new.
 

@@ -1,6 +1,6 @@
 # Invariant: PRD
 
-Version 1, 2026-12-29. Status: nights 1-2 done, nights 3-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
+Version 1, 2026-12-29. Status: nights 1-3 done, nights 4-12 planned. Numbers marked **measured** come from files in `results/` and are checked by `verify.py`. Everything else is a target or an estimate and says so.
 
 ## 1. What it is
 
@@ -151,7 +151,7 @@ Six tampering tests pass now, including changing a trace *and* fixing its hash. 
 |---|---|---|
 | 1 (done) | environment, references, trace format, verify skeleton, kernel go/no-go | all of section 4 |
 | 2 (done) | own model code, paged KV | logits within tolerance of fp32; tokens match except at near-ties |
-| 3 | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
+| 3 (done) | scheduler, recompute preemption, load generator | no lost or duplicated tokens under forced preemption |
 | 4 | API, metrics, HF baseline | first latency vs throughput curve |
 | 5 | mixed-adapter LoRA | matches merged fp32 weights |
 | 6 | 8 real adapters, 248 synthetic, LRU pool | 256 servable |

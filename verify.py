@@ -8,6 +8,8 @@ Checks whose data does not exist yet print PENDING and are never counted as pass
 import json, statistics, sys
 from pathlib import Path
 from invariant import trace
+from invariant.load import poisson_requests
+from invariant.stats import summarize
 
 R = trace.ROOT / "results"
 CLAIMS = R / "claims.json"      # the numbers README/PRD quote; each must equal what is recomputed here
@@ -117,9 +119,36 @@ def invariance():
     raise Pending
 
 
+def _load_runs():
+    out = {}
+    for p in sorted((R / "load").glob("*.jsonl")):
+        h, rows = trace.load(p, timed=True); c, tail = h["config"], rows[-1]; reqs = rows[:-1]; k = p.stem
+        need([r["rid"] for r in reqs] == list(range(c["n"])), f"{k}: requests missing")
+        # the arrival schedule must be exactly what the seed gives, so no slow request was dropped or moved
+        want = poisson_requests(_prompts(), c["rate"], c["n"], c["seed"])
+        for r, w in zip(reqs, want):
+            need((r["arrival"], r["prompt"], r["max_new"]) == (w.arrival, len(w.prompt), w.max_new), f"{k}: request {r['rid']} is not from the seed")
+            need(len(r["tokens"]) == len(r["times"]) == r["max_new"], f"{k}: request {r['rid']} lost or repeated tokens")
+            need(r["times"] == sorted(r["times"]) and r["times"][0] > r["arrival"], f"{k}: request {r['rid']} has impossible times")
+        need(tail["free_at_end"] == c["blocks"], f"{k}: KV blocks leaked")
+        need(tail["preemptions"] == sum(r["preempted"] for r in reqs), f"{k}: preemption counts disagree")
+        out[k] = summarize(reqs) | {"preemptions": tail["preemptions"]}
+    return out
+
+
+def _prompts(): return trace.load(R / "reference/fp32.jsonl")[1]
+
+
+@check
+def load_runs():
+    """engine under Poisson load: arrivals match the seed, no token lost, no KV leak, no swapping, metrics match claims"""
+    got, c = _load_runs(), json.loads(CLAIMS.read_text()).get("load"); need(got, "no load traces"); need(got == c, "claims differ from traces")
+    return ", ".join(f"{k} {v['tok_s']} tok/s" for k, v in got.items())
+
+
 @check
 def serving_metrics():
-    """TTFT, TPOT, p50, p99, throughput recomputed from request traces (nights 4-7)"""
+    """HTTP server vs baselines: TTFT, TPOT, p50, p99, throughput from request traces (nights 4-7)"""
     raise Pending
 
 

@@ -35,3 +35,10 @@ def test_unregistered_trace(repo): (repo / "results/extra.jsonl").write_text("{}
 def test_truncated_trace_with_fixed_hash(repo):
     rel = "results/reference/fp32.jsonl"; p = repo / rel; p.write_bytes(b"".join(p.read_bytes().splitlines(True)[:-1])); rehash(repo, rel)
     assert "truncated" in run(repo).stdout
+def test_dropped_slow_request(repo):
+    """The classic way to fake a good p99: leave out the slowest request (and fix the hash)."""
+    rel = "results/load/rate8.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); del L[60]; p.write_bytes(b"".join(L)); rehash(repo, rel)
+    assert "FAIL    load_runs" in run(repo).stdout
+def test_shifted_arrival(repo):
+    rel = "results/load/rate8.jsonl"; p = repo / rel; L = p.read_bytes().splitlines(True); d = json.loads(L[60]); d["arrival"] += 0.5
+    L[60] = (json.dumps(d, sort_keys=True) + "\n").encode(); p.write_bytes(b"".join(L)); rehash(repo, rel); assert "not from the seed" in run(repo).stdout
