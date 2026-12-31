@@ -63,7 +63,7 @@ invariant mode (ours)    same                      same                <- the go
 ### Interview questions
 1. **Why does batch size change the answer?** Float addition depends on order, and GPU libraries choose a different order for different batch sizes.
 2. **Deterministic vs batch-invariant?** The first fixes the result for one batch shape. The second fixes it across all of them.
-3. **vLLM has this. Why build it?** To understand and prove it from scratch, and to measure its cost with adapter paging on a 4 GB card. vLLM is faster and supports far more.
+3. **vLLM has this. Why build it?** To understand and prove it from scratch, and to measure its cost with adapter paging on a 4 GB card. vLLM supports far more and is built for far bigger models and loads.
 
 ---
 
